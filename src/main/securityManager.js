@@ -4,7 +4,9 @@ const path = require('path');
 const { isValidIPv4, isValidPort } = require('./ovpnSanitizer');
 
 const KILLSWITCH_GROUP = 'AegisVPN_KillSwitch';
+const IPV6BLOCK_GROUP = 'AegisVPN_IPv6Block';
 const LINUX_CHAIN = 'AEGISVPN_KS';
+const LINUX_V6_CHAIN = 'AEGISVPN_V6';
 
 function runExecFile(cmd, args, timeoutMs = 15000) {
   return new Promise((resolve) => {
@@ -288,10 +290,90 @@ async function disableKillSwitch(userDataDir) {
   return { armed: false };
 }
 
+async function enableIpv6LeakBlock(userDataDir) {
+  const isAdmin = await checkAdminPrivileges();
+  if (!isAdmin) return { blocked: false, reason: 'not-admin' };
+
+  const statePath = path.join(userDataDir, 'ipv6-block-state.json');
+  fs.mkdirSync(userDataDir, { recursive: true });
+  fs.writeFileSync(statePath, JSON.stringify({ active: true }, null, 2), 'utf-8');
+
+  if (process.platform === 'linux') {
+    await disableIpv6LeakBlock(userDataDir, true).catch(() => {});
+    const cmds = [
+      ['-N', LINUX_V6_CHAIN],
+      ['-A', LINUX_V6_CHAIN, '-d', '2000::/3', '-j', 'REJECT', '--reject-with', 'icmp6-adm-prohibited'],
+      ['-A', LINUX_V6_CHAIN, '-d', 'fc00::/7', '-j', 'REJECT', '--reject-with', 'icmp6-adm-prohibited'],
+      ['-I', 'OUTPUT', '1', '-j', LINUX_V6_CHAIN],
+    ];
+    for (const args of cmds) {
+      const res = await runExecFile('ip6tables', args, 5000);
+      if (!res.ok) {
+        await disableIpv6LeakBlock(userDataDir, true).catch(() => {});
+        throw new Error(`ip6tables IPv6 block failed: ${res.stderr || res.stdout}`);
+      }
+    }
+    return { blocked: true };
+  }
+
+  if (process.platform !== 'win32') return { blocked: false };
+
+  const psScript = `
+    $ErrorActionPreference = 'Stop'
+    Remove-NetFirewallRule -Group '${IPV6BLOCK_GROUP}' -ErrorAction SilentlyContinue
+    New-NetFirewallRule -DisplayName 'AegisVPN IPv6 Global Block' -Group '${IPV6BLOCK_GROUP}' -Profile Any -Direction Outbound -Action Block -RemoteAddress 2000::/3 | Out-Null
+    New-NetFirewallRule -DisplayName 'AegisVPN IPv6 ULA Block' -Group '${IPV6BLOCK_GROUP}' -Profile Any -Direction Outbound -Action Block -RemoteAddress fc00::/7 | Out-Null
+  `;
+  const res = await runPowerShell(psScript, 15000);
+  if (!res.ok) {
+    throw new Error(`Failed to block IPv6 leaks: ${res.stderr || res.stdout}`);
+  }
+  return { blocked: true };
+}
+
+async function disableIpv6LeakBlock(userDataDir, quiet = false) {
+  const statePath = path.join(userDataDir, 'ipv6-block-state.json');
+  const isAdmin = await checkAdminPrivileges();
+  if (!isAdmin) return { blocked: false };
+
+  if (process.platform === 'linux') {
+    await runExecFile('ip6tables', ['-D', 'OUTPUT', '-j', LINUX_V6_CHAIN], 5000);
+    await runExecFile('ip6tables', ['-F', LINUX_V6_CHAIN], 5000);
+    await runExecFile('ip6tables', ['-X', LINUX_V6_CHAIN], 5000);
+  } else if (process.platform === 'win32') {
+    const res = await runPowerShell(
+      `Remove-NetFirewallRule -Group '${IPV6BLOCK_GROUP}' -ErrorAction SilentlyContinue`,
+      12000
+    );
+    if (!quiet && !res.ok) {
+      throw new Error(`Failed to clear IPv6 block rules: ${res.stderr || res.stdout}`);
+    }
+  }
+
+  if (fs.existsSync(statePath)) {
+    try {
+      fs.unlinkSync(statePath);
+    } catch {
+      // ignore
+    }
+  }
+  return { blocked: false };
+}
+
+async function cleanupStaleIpv6Block(userDataDir) {
+  const statePath = path.join(userDataDir, 'ipv6-block-state.json');
+  if (fs.existsSync(statePath)) {
+    await disableIpv6LeakBlock(userDataDir, true).catch(() => {});
+  }
+}
+
 module.exports = {
   checkAdminPrivileges,
   relaunchAsAdmin,
   getKillSwitchStatus,
   enableKillSwitch,
   disableKillSwitch,
+  enableIpv6LeakBlock,
+  disableIpv6LeakBlock,
+  cleanupStaleIpv6Block,
 };

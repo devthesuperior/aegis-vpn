@@ -10,6 +10,8 @@ const {
   checkAdminPrivileges,
   enableKillSwitch,
   disableKillSwitch,
+  enableIpv6LeakBlock,
+  disableIpv6LeakBlock,
 } = require('./securityManager');
 
 function getFreeLocalPort() {
@@ -41,7 +43,9 @@ class VpnEngine extends EventEmitter {
     this.lastByteTs = 0;
     this.intentionalStop = false;
     this.failoverCancelled = false;
+    this.preserveSecuritySwitch = false;
     this.killSwitchArmed = false;
+    this.ipv6BlockArmed = false;
     this.settings = {
       dnsMode: 'cloudflare_sec',
       blockOutsideDns: true,
@@ -186,7 +190,7 @@ class VpnEngine extends EventEmitter {
 
   async connect(server, overrideSettings = null) {
     if (this.process) {
-      await this.disconnect();
+      await this.disconnect(true);
     }
     if (overrideSettings) {
       this.updateSettings(overrideSettings);
@@ -207,6 +211,7 @@ class VpnEngine extends EventEmitter {
     }
 
     this.intentionalStop = false;
+    this.preserveSecuritySwitch = false;
     this.activeServer = server;
     this.tunnelIp = null;
     this.connectedAt = null;
@@ -264,6 +269,18 @@ class VpnEngine extends EventEmitter {
 
     fs.writeFileSync(ovpnPath, config, { encoding: 'utf-8', mode: 0o600 });
     fs.writeFileSync(mgmtPassPath, `${mgmtPassword}\n`, { encoding: 'utf-8', mode: 0o600 });
+
+    if (this.settings.blockIpv6 && !this.ipv6BlockArmed) {
+      try {
+        const resV6 = await enableIpv6LeakBlock(userData);
+        if (resV6.blocked) {
+          this.ipv6BlockArmed = true;
+          this.emitLog('security', 'OS-level IPv6 leak firewall block enabled (2000::/3 & fc00::/7).');
+        }
+      } catch (err) {
+        this.emitLog('warn', `IPv6 firewall block warning: ${err.message}`);
+      }
+    }
 
     if (this.settings.killSwitch) {
       const fwLabel = process.platform === 'linux' ? 'iptables' : 'Windows Firewall';
@@ -352,13 +369,20 @@ class VpnEngine extends EventEmitter {
       const wasIntentional = this.intentionalStop;
       this.emitLog(wasIntentional ? 'info' : 'warn', `OpenVPN exited (code=${code}, signal=${signal || 'none'}).`);
 
-      if (wasIntentional && this.killSwitchArmed) {
-        try {
-          await disableKillSwitch(this.getUserDataDir());
-          this.killSwitchArmed = false;
-          this.emitLog('security', 'Windows Firewall Kill Switch disarmed.');
-        } catch (err) {
-          this.emitLog('error', `Kill Switch cleanup error: ${err.message}`);
+      if (wasIntentional && !this.preserveSecuritySwitch) {
+        if (this.killSwitchArmed) {
+          try {
+            await disableKillSwitch(this.getUserDataDir());
+            this.killSwitchArmed = false;
+            this.emitLog('security', 'Firewall Kill Switch disarmed.');
+          } catch (err) {
+            this.emitLog('error', `Kill Switch cleanup error: ${err.message}`);
+          }
+        }
+        if (this.ipv6BlockArmed) {
+          await disableIpv6LeakBlock(this.getUserDataDir(), true).catch(() => {});
+          this.ipv6BlockArmed = false;
+          this.emitLog('security', 'IPv6 leak firewall block released.');
         }
       } else if (!wasIntentional && this.killSwitchArmed) {
         this.emitLog('security', 'Tunnel dropped unexpectedly — Kill Switch REMAINS ARMED to block leaks!');
@@ -535,7 +559,10 @@ class VpnEngine extends EventEmitter {
         await this.connect(srv);
       } catch (err) {
         cleanupWait();
-        if (i === list.length - 1) throw err;
+        if (i === list.length - 1) {
+          await this.disconnect().catch(() => {});
+          throw err;
+        }
         continue;
       }
 
@@ -549,18 +576,26 @@ class VpnEngine extends EventEmitter {
       }
       await this.disconnect(true).catch(() => {});
     }
+    await this.disconnect().catch(() => {});
     throw new Error(this.lastError || `All ${list.length} failover relays failed to establish a tunnel.`);
   }
 
   async disconnect(preserveFailover = false) {
     this.intentionalStop = true;
+    this.preserveSecuritySwitch = preserveFailover;
     if (!preserveFailover) {
       this.failoverCancelled = true;
     }
     if (!this.process) {
-      if (this.killSwitchArmed) {
-        await disableKillSwitch(this.getUserDataDir()).catch(() => {});
-        this.killSwitchArmed = false;
+      if (!preserveFailover) {
+        if (this.killSwitchArmed) {
+          await disableKillSwitch(this.getUserDataDir()).catch(() => {});
+          this.killSwitchArmed = false;
+        }
+        if (this.ipv6BlockArmed) {
+          await disableIpv6LeakBlock(this.getUserDataDir(), true).catch(() => {});
+          this.ipv6BlockArmed = false;
+        }
       }
       this.state = 'DISCONNECTED';
       this.activeServer = null;

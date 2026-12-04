@@ -143,9 +143,27 @@ async function getPublicIpInfo() {
   };
 }
 
+async function checkIpv6Exposure() {
+  try {
+    const res = await fetch('https://api6.ipify.org?format=json', {
+      signal: AbortSignal.timeout(2500),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.ip && data.ip.includes(':')) {
+        return { exposed: true, ipv6: data.ip };
+      }
+    }
+  } catch {
+    // Blocked or no IPv6 connectivity
+  }
+  return { exposed: false, ipv6: null };
+}
+
 async function runSecurityDiagnostics() {
-  const [ipResult, adapters] = await Promise.all([
+  const [ipResult, ipv6Result, adapters] = await Promise.all([
     getPublicIpInfo().catch((err) => ({ error: err.message })),
+    checkIpv6Exposure(),
     fetchDnsAdapters(),
   ]);
 
@@ -162,6 +180,7 @@ async function runSecurityDiagnostics() {
 
   return {
     publicIp: ipResult,
+    ipv6: ipv6Result,
     dnsAdapters: adapters,
     nodeDnsServers: dns.getServers(),
     dnsResolveOk,

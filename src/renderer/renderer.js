@@ -621,10 +621,18 @@ async function handleRunDiagnostics() {
             )
             .join('');
 
+    const ipv6Html = res.ipv6?.exposed
+      ? `<div style="color:var(--amber)"><strong>Exposed:</strong> <code>${escapeHtml(res.ipv6.ipv6)}</code> (Will be blocked at OS firewall when connected)</div>`
+      : `<div style="color:var(--emerald)"><strong>Protected / Blocked</strong> (No public IPv6 leak detected)</div>`;
+
     box.innerHTML = `
       <div class="diag-box">
-        <h4>PUBLIC EXIT IP</h4>
+        <h4>PUBLIC EXIT IPv4</h4>
         ${ipHtml}
+      </div>
+      <div class="diag-box">
+        <h4>IPv6 LEAK CHECK</h4>
+        ${ipv6Html}
       </div>
       <div class="diag-box">
         <h4>WINDOWS ADAPTER DNS SERVERS</h4>

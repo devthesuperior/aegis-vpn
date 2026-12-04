@@ -16,6 +16,8 @@ const {
   relaunchAsAdmin,
   getKillSwitchStatus,
   disableKillSwitch,
+  disableIpv6LeakBlock,
+  cleanupStaleIpv6Block,
 } = require('./securityManager');
 const { getPublicIpInfo, runSecurityDiagnostics } = require('./networkCheck');
 const { GitHubUpdater } = require('./updater');
@@ -243,8 +245,10 @@ function registerIpc() {
 
   ipcMain.handle('security:resetKillSwitch', async () => {
     await disableKillSwitch(app.getPath('userData'));
+    await disableIpv6LeakBlock(app.getPath('userData'), true).catch(() => {});
     vpnEngine.killSwitchArmed = false;
-    vpnEngine.emitLog('security', 'Emergency Kill Switch reset completed — Windows Firewall restored.');
+    vpnEngine.ipv6BlockArmed = false;
+    vpnEngine.emitLog('security', 'Emergency firewall reset completed — Kill Switch & IPv6 block cleared.');
     vpnEngine.emitStatus();
     return { ok: true };
   });
@@ -341,7 +345,8 @@ function registerIpc() {
   ipcMain.handle('updater:install', () => updater.quitAndInstall());
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  await cleanupStaleIpv6Block(app.getPath('userData')).catch(() => {});
   const settings = loadSettings();
   vpnEngine = new VpnEngine(app);
   vpnEngine.updateSettings(settings);
@@ -375,7 +380,7 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', async (e) => {
-  if (!isQuitting && vpnEngine && vpnEngine.process) {
+  if (!isQuitting && vpnEngine && (vpnEngine.process || vpnEngine.killSwitchArmed || vpnEngine.ipv6BlockArmed)) {
     e.preventDefault();
     isQuitting = true;
     await vpnEngine.disconnect().catch(() => {});
