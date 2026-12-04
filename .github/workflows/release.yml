@@ -1,0 +1,38 @@
+name: Release Windows EXE
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Fetch OpenVPN 2.5.10 & Wintun
+        shell: pwsh
+        run: ./scripts/fetch-openvpn.ps1
+
+      - name: Run unit & sanitizer checks
+        run: npm run test:unit
+
+      - name: Build NSIS Installer + Portable EXE & Publish to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win nsis portable --publish always
