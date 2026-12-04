@@ -52,9 +52,24 @@ function fetchDnsAdapters() {
 }
 
 async function getPublicIpInfo() {
-  // Primary: ipwho.is (rich geo/ISP/ASN, free, no key)
+  // Resolve public IPv4 first so dual-stack/VPN connections show the tunnel IPv4 cleanly
+  let ipv4 = null;
   try {
-    const res = await fetch('https://ipwho.is/', {
+    const r4 = await fetch('https://api4.ipify.org?format=json', {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (r4.ok) {
+      const d4 = await r4.json();
+      if (d4?.ip) ipv4 = d4.ip;
+    }
+  } catch {
+    // fallback to dual-stack resolver below
+  }
+
+  // Primary geo/ISP lookup (explicitly query resolved IPv4 when available)
+  try {
+    const url = ipv4 ? `https://ipwho.is/${encodeURIComponent(ipv4)}` : 'https://ipwho.is/';
+    const res = await fetch(url, {
       headers: { 'User-Agent': 'AegisVPN/1.0' },
       signal: AbortSignal.timeout(7000),
     });
@@ -74,6 +89,18 @@ async function getPublicIpInfo() {
     }
   } catch {
     // fallback below
+  }
+
+  if (ipv4) {
+    return {
+      ip: ipv4,
+      country: 'Unknown',
+      countryCode: 'XX',
+      city: '',
+      isp: 'Resolved via IPv4',
+      asn: '',
+      checkedAt: new Date().toISOString(),
+    };
   }
 
   // Fallback: ipapi.co

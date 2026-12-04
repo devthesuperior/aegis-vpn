@@ -180,6 +180,8 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 18px;
+  overflow-y: auto;
+  min-height: 0;
 }
 
 .nav-list {
@@ -287,6 +289,8 @@ input:checked + .switch::after {
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 12px;
+  min-width: 0;
+  overflow: hidden;
 }
 .ip-card-header {
   display: flex;
@@ -300,10 +304,13 @@ input:checked + .switch::after {
 .ip-value {
   margin-top: 6px;
   font-family: 'Cascadia Code', Consolas, monospace;
-  font-size: 14.5px;
+  font-size: 13px;
+  line-height: 1.35;
   font-weight: 700;
   color: var(--cyan);
   user-select: text;
+  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 .ip-meta {
   margin-top: 3px;
@@ -337,6 +344,7 @@ input:checked + .switch::after {
   border-radius: var(--radius);
   padding: 16px;
   backdrop-filter: blur(12px);
+  min-width: 0;
 }
 
 .card-header {
@@ -512,6 +520,20 @@ input:checked + .switch::after {
   color: var(--text-1);
   margin-top: 4px;
   min-height: 32px;
+  word-break: break-word;
+}
+.hero-error {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  color: #fecaca;
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-align: left;
+  word-break: break-word;
+  user-select: text;
 }
 
 .hero-actions {
@@ -580,6 +602,7 @@ input:checked + .switch::after {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 .metric-label {
   font-size: 10px;
@@ -704,6 +727,10 @@ input:checked + .switch::after {
 }
 .select-input {
   width: auto;
+}
+.select-input option {
+  background: #0b1120;
+  color: #f8fafc;
 }
 .search-box input:focus, .select-input:focus {
   border-color: var(--cyan);

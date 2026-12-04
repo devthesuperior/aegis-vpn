@@ -2,6 +2,7 @@ node_modules/
 dist/
 tools/
 tests/
+CHATLOGS.md
 *.log
 tmp-*
 resources/bin/

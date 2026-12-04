@@ -116,7 +116,9 @@ function sanitizeOvpnConfig(rawOvpn, options = {}) {
     dnsMode = 'cloudflare_sec',
     blockOutsideDns = true,
     blockIpv6 = true,
-    useWintun = true,
+    useWintun = false,
+    windowsDriver = null,
+    authUserPassFile = null,
     platform = process.platform,
     overridePort = null,
     overrideProto = null,
@@ -235,6 +237,18 @@ function sanitizeOvpnConfig(rawOvpn, options = {}) {
       continue;
     }
 
+    if (directive === 'auth-user-pass') {
+      // If we manage credentials via authUserPassFile, skip raw directive to avoid duplicate/missing file
+      if (authUserPassFile) continue;
+      // Do not allow untrusted external file paths inside untrusted configs
+      if (tokens.length > 1) {
+        strippedDirectives.push('auth-user-pass <path>');
+        continue;
+      }
+      safeLines.push('auth-user-pass');
+      continue;
+    }
+
     safeLines.push(line);
   }
 
@@ -261,15 +275,28 @@ function sanitizeOvpnConfig(rawOvpn, options = {}) {
     'auth-nocache',
     'connect-timeout 12',
     'connect-retry-max 2',
-    'redirect-gateway def1 bypass-dhcp',
   ];
+
+  if (!safeLines.some((l) => l.startsWith('redirect-gateway '))) {
+    hardeningLines.push('redirect-gateway def1 bypass-dhcp');
+  }
 
   if (!safeLines.some((l) => l.startsWith('remote-cert-tls '))) {
     hardeningLines.push('remote-cert-tls server');
   }
 
-  if (platform === 'win32' && useWintun) {
-    hardeningLines.push('windows-driver wintun');
+  if (authUserPassFile) {
+    const escapedAuth = String(authUserPassFile).replace(/\\/g, '/').replace(/"/g, '');
+    hardeningLines.push(`auth-user-pass "${escapedAuth}"`);
+  }
+
+  if (platform === 'win32') {
+    const drv = windowsDriver || (useWintun ? 'wintun' : 'tap-windows6');
+    if (drv === 'wintun') {
+      hardeningLines.push('windows-driver wintun');
+    } else if (drv === 'tap-windows6') {
+      hardeningLines.push('windows-driver tap-windows6');
+    }
   }
   if (platform === 'win32' && blockOutsideDns) {
     hardeningLines.push('block-outside-dns');

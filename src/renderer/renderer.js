@@ -10,6 +10,7 @@ const state = {
   },
   servers: [],
   selectedServer: null,
+  userPinnedServer: false,
   vpnStatus: {
     state: 'DISCONNECTED',
     server: null,
@@ -149,10 +150,8 @@ async function refreshSystemInfo() {
       $('postureEngineDesc').textContent = info.openvpnAvailable
         ? 'Linux OpenVPN (/dev/net/tun) ready'
         : 'Install openvpn: sudo apt install openvpn';
-    } else if (info.wintunAvailable) {
-      $('postureEngineDesc').textContent = 'OpenVPN 2.5 + Wintun.dll ready';
     } else if (info.openvpnAvailable) {
-      $('postureEngineDesc').textContent = 'System OpenVPN detected';
+      $('postureEngineDesc').textContent = 'OpenVPN 2.5 + Signed TAP-Windows6';
     } else {
       $('postureEngineDesc').textContent = 'OpenVPN binary missing';
     }
@@ -243,12 +242,23 @@ function renderVpnStatus(status) {
     if (st === 'ERROR') pill.classList.add('error');
     $('heroStatusText').textContent = st;
     $('orbActionLabel').textContent = 'CONNECT';
-    $('btnQuickConnect').textContent = 'Quick Connect Fastest';
+    $('btnQuickConnect').textContent = 'Quick Connect';
     $('btnQuickConnect').className = 'btn btn-primary';
   }
 
+  const errBox = $('heroErrorBanner');
+  if (st === 'ERROR' && status.error) {
+    errBox.textContent = status.error;
+    errBox.classList.remove('hidden');
+  } else {
+    errBox.classList.add('hidden');
+  }
+
   const srv = status.server || state.selectedServer;
-  if (srv) {
+  if (status.statusNote && st === 'CONNECTING') {
+    $('heroServerName').textContent = srv ? `${srv.countryLong || srv.countryCode} · ${srv.hostname}` : 'Preparing Adapter';
+    $('heroServerSub').textContent = status.statusNote;
+  } else if (srv) {
     $('heroServerName').textContent = `${srv.countryLong || srv.countryCode} · ${srv.hostname}`;
     $('heroServerSub').textContent = `${srv.ip}:${srv.port || 443}/${(srv.proto || 'tcp').toUpperCase()} · ${srv.cipher || 'AES-128-CBC'}`;
   } else {
@@ -439,8 +449,13 @@ function renderServersTable() {
     }
     tr.querySelector('[data-action="inspect"]').addEventListener('click', () => openOvpnPreview(s));
     tr.querySelector('[data-action="connect"]').addEventListener('click', () => {
-      if (isConnected) handleDisconnect();
-      else handleConnect(s);
+      if (isConnected) {
+        handleDisconnect();
+      } else {
+        state.userPinnedServer = true;
+        switchView('dashboard');
+        handleConnect(s);
+      }
     });
 
     fragment.appendChild(tr);
@@ -647,7 +662,7 @@ function bindEvents() {
     if (state.vpnStatus.state === 'CONNECTED' || state.vpnStatus.state === 'CONNECTING') {
       handleDisconnect();
     } else {
-      handleConnect(state.selectedServer);
+      handleConnect(state.userPinnedServer ? state.selectedServer : null);
     }
   };
   $('btnHeroConnect').addEventListener('click', toggleAction);

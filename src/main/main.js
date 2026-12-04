@@ -200,13 +200,12 @@ function registerIpc() {
 
   ipcMain.handle('security:previewOvpn', (_, server) => {
     const settings = loadSettings();
-    const bin = vpnEngine.resolveOpenVpnBinary();
     const raw = resolveRawOvpnForServer(server);
     return sanitizeOvpnConfig(raw, {
       dnsMode: settings.dnsMode,
       blockOutsideDns: settings.blockOutsideDns,
       blockIpv6: settings.blockIpv6,
-      useWintun: process.platform === 'win32' && Boolean(bin?.hasWintun),
+      windowsDriver: process.platform === 'win32' ? 'tap-windows6' : null,
       platform: process.platform,
       overridePort: server.detectedPort || server.port,
       overrideProto: server.detectedProto || server.proto,
@@ -278,6 +277,7 @@ function registerIpc() {
     server: vpnEngine.activeServer,
     tunnelIp: vpnEngine.tunnelIp,
     connectedAt: vpnEngine.connectedAt,
+    error: vpnEngine.lastError,
     killSwitchArmed: vpnEngine.killSwitchArmed,
   }));
 

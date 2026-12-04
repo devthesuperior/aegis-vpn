@@ -1,5 +1,5 @@
 const EventEmitter = require('events');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
@@ -35,6 +35,7 @@ class VpnEngine extends EventEmitter {
     this.activeMeta = null;
     this.tunnelIp = null;
     this.connectedAt = null;
+    this.lastError = null;
     this.lastBytesIn = 0;
     this.lastBytesOut = 0;
     this.lastByteTs = 0;
@@ -111,9 +112,76 @@ class VpnEngine extends EventEmitter {
         : null,
       tunnelIp: this.tunnelIp,
       connectedAt: this.connectedAt,
+      error: this.lastError,
       killSwitchArmed: this.killSwitchArmed,
       ...extra,
     });
+  }
+
+  runBin(exe, args, cwd, timeoutMs = 25000) {
+    return new Promise((resolve) => {
+      execFile(exe, args, { cwd, timeout: timeoutMs, windowsHide: true }, (err, stdout, stderr) => {
+        resolve({
+          ok: !err,
+          code: err ? err.code : 0,
+          stdout: (stdout || '').trim(),
+          stderr: (stderr || '').trim(),
+        });
+      });
+    });
+  }
+
+  async listWindowsAdapters(bin) {
+    const res = await this.runBin(bin.exePath, ['--show-adapters'], bin.binDir, 8000);
+    const out = `${res.stdout}\n${res.stderr}`;
+    const adapters = [];
+    for (const raw of out.split(/\r?\n/)) {
+      const line = raw.trim();
+      const m = line.match(/^'([^']+)'\s+\{[^}]+\}\s+(\S+)/);
+      if (m) {
+        adapters.push({ name: m[1], driver: m[2].toLowerCase() });
+      }
+    }
+    return adapters;
+  }
+
+  async ensureWindowsAdapter(bin) {
+    if (process.platform !== 'win32') return { driver: null };
+    let adapters = await this.listWindowsAdapters(bin);
+    if (adapters.length === 0) {
+      const tapInstaller = path.join(bin.binDir, 'tap-windows-setup.exe');
+      if (fs.existsSync(tapInstaller)) {
+        this.emitLog('info', 'No virtual VPN adapter found — installing signed TAP-Windows6 driver...');
+        this.emitStatus({ statusNote: 'Installing Windows TAP-Windows6 adapter...' });
+        const inst = await this.runBin(tapInstaller, ['/S'], bin.binDir, 45000);
+        if (!inst.ok) {
+          this.emitLog('warn', `TAP driver installer exited (${inst.code}): ${inst.stderr || inst.stdout}`);
+        }
+        adapters = await this.listWindowsAdapters(bin);
+      }
+
+      if (adapters.length === 0) {
+        const tapctl = path.join(bin.binDir, 'tapctl.exe');
+        if (fs.existsSync(tapctl)) {
+          this.emitLog('info', 'Creating virtual TAP adapter via tapctl...');
+          await this.runBin(tapctl, ['create', '--hwid', 'tap0901'], bin.binDir, 20000);
+          adapters = await this.listWindowsAdapters(bin);
+        }
+      }
+    }
+
+    if (adapters.length === 0) {
+      throw new Error(
+        'No TAP-Windows6 or Wintun adapter could be initialized. Try running AegisVPN as Administrator.'
+      );
+    }
+
+    const tap = adapters.find((a) => a.driver.includes('tap'));
+    const wintun = adapters.find((a) => a.driver.includes('wintun'));
+    return {
+      driver: tap ? 'tap-windows6' : wintun ? 'wintun' : 'tap-windows6',
+      adapterName: (tap || wintun || adapters[0]).name,
+    };
   }
 
   async connect(server, overrideSettings = null) {
@@ -142,18 +210,45 @@ class VpnEngine extends EventEmitter {
     this.activeServer = server;
     this.tunnelIp = null;
     this.connectedAt = null;
+    this.lastError = null;
     this.lastBytesIn = 0;
     this.lastBytesOut = 0;
     this.lastByteTs = 0;
     this.state = 'CONNECTING';
     this.emitStatus();
 
+    const winAdapter =
+      process.platform === 'win32'
+        ? await this.ensureWindowsAdapter(bin).catch((err) => {
+            this.lastError = err.message;
+            this.state = 'ERROR';
+            this.emitLog('error', err.message);
+            this.emitStatus();
+            throw err;
+          })
+        : { driver: null };
+
+    const userData = this.getUserDataDir();
+    fs.mkdirSync(userData, { recursive: true });
+    const ovpnPath = path.join(userData, 'active.ovpn');
+    const mgmtPassPath = path.join(userData, 'mgmt.pw');
+    const authPassPath = path.join(userData, 'auth.pw');
+    const mgmtPassword = crypto.randomBytes(24).toString('hex');
+    const mgmtPort = await getFreeLocalPort();
+
+    let useAuthFile = null;
+    if (!server.isCustom) {
+      fs.writeFileSync(authPassPath, 'vpn\nvpn\n', { encoding: 'utf-8', mode: 0o600 });
+      useAuthFile = authPassPath;
+    }
+
     const rawOvpn = resolveRawOvpnForServer(server);
     const { config, meta } = sanitizeOvpnConfig(rawOvpn, {
       dnsMode: this.settings.dnsMode,
       blockOutsideDns: this.settings.blockOutsideDns,
       blockIpv6: this.settings.blockIpv6,
-      useWintun: process.platform === 'win32' && bin.hasWintun,
+      windowsDriver: winAdapter.driver,
+      authUserPassFile: useAuthFile,
       platform: process.platform,
       overridePort: server.detectedPort || server.port,
       overrideProto: server.detectedProto || server.proto,
@@ -166,13 +261,6 @@ class VpnEngine extends EventEmitter {
         `(script-security=0, stripped ${meta.strippedCount} untrusted directives, ` +
         `DNS=${this.settings.dnsMode}, block-outside-dns=${this.settings.blockOutsideDns}, block-ipv6=${this.settings.blockIpv6})`
     );
-
-    const userData = this.getUserDataDir();
-    fs.mkdirSync(userData, { recursive: true });
-    const ovpnPath = path.join(userData, 'active.ovpn');
-    const mgmtPassPath = path.join(userData, 'mgmt.pw');
-    const mgmtPassword = crypto.randomBytes(24).toString('hex');
-    const mgmtPort = await getFreeLocalPort();
 
     fs.writeFileSync(ovpnPath, config, { encoding: 'utf-8', mode: 0o600 });
     fs.writeFileSync(mgmtPassPath, `${mgmtPassword}\n`, { encoding: 'utf-8', mode: 0o600 });
@@ -203,7 +291,7 @@ class VpnEngine extends EventEmitter {
     ];
 
     const drvLabel =
-      process.platform === 'linux' ? 'Linux TUN' : bin.hasWintun ? 'Wintun driverless' : 'TAP';
+      process.platform === 'linux' ? 'Linux TUN' : winAdapter.driver || 'TAP-Windows6';
     this.emitLog('info', `Starting OpenVPN (${drvLabel})...`);
 
     const child = spawn(bin.exePath, args, {
@@ -215,10 +303,11 @@ class VpnEngine extends EventEmitter {
 
     let connectTimeout = setTimeout(() => {
       if (this.state === 'CONNECTING' && this.process === child) {
-        this.emitLog('error', 'Connection timed out after 30s — relay may be unreachable.');
-        this.disconnect().catch(() => {});
+        this.lastError = 'Connection timed out after 25s — relay may be unreachable.';
+        this.emitLog('error', this.lastError);
+        this.disconnect(true).catch(() => {});
       }
-    }, 30000);
+    }, 25000);
 
     const handleTextChunk = (chunk, isErr = false) => {
       const lines = chunk.toString('utf-8').split(/\r?\n/);
@@ -227,11 +316,20 @@ class VpnEngine extends EventEmitter {
         if (!clean) continue;
         if (clean.includes('Initialization Sequence Completed')) {
           clearTimeout(connectTimeout);
+          this.lastError = null;
           this.state = 'CONNECTED';
           this.connectedAt = this.connectedAt || new Date().toISOString();
           this.emitLog('success', `Tunnel established! Protected via ${meta.remoteIp} (${server.countryLong})`);
           this.emitStatus();
-        } else if (clean.includes('AUTH_FAILED') || clean.includes('Fatal error')) {
+        } else if (
+          clean.includes('AUTH_FAILED') ||
+          clean.includes('Fatal error') ||
+          clean.includes('Options error') ||
+          clean.includes('TLS Error') ||
+          clean.includes('Connection refused') ||
+          clean.includes('There are no TAP-Windows')
+        ) {
+          this.lastError = clean;
           this.emitLog('error', clean);
         } else {
           this.emitLog(isErr ? 'warn' : 'openvpn', clean);
@@ -267,6 +365,9 @@ class VpnEngine extends EventEmitter {
       }
 
       this.state = wasIntentional ? 'DISCONNECTED' : 'ERROR';
+      if (!wasIntentional && !this.lastError) {
+        this.lastError = `OpenVPN stopped unexpectedly (code ${code}).`;
+      }
       const lastSrv = this.activeServer;
       if (wasIntentional) {
         this.activeServer = null;
@@ -379,7 +480,7 @@ class VpnEngine extends EventEmitter {
 
   cleanupTempFiles() {
     const userData = this.getUserDataDir();
-    for (const file of ['active.ovpn', 'mgmt.pw']) {
+    for (const file of ['active.ovpn', 'mgmt.pw', 'auth.pw']) {
       try {
         const p = path.join(userData, file);
         if (fs.existsSync(p)) fs.unlinkSync(p);
@@ -405,31 +506,40 @@ class VpnEngine extends EventEmitter {
       }
       const srv = list[i];
       this.emitLog('info', `Failover connect attempt ${i + 1}/${list.length}: ${srv.hostname} (${srv.ip})`);
-      await this.connect(srv);
 
-      const ok = await new Promise((resolve) => {
+      let cleanupWait = () => {};
+      const statusWait = new Promise((resolve) => {
         const timer = setTimeout(() => {
-          cleanup();
+          cleanupWait();
           resolve(false);
-        }, 18000);
+        }, 20000);
 
         const onStatus = (st) => {
           if (st.state === 'CONNECTED') {
-            cleanup();
+            cleanupWait();
             resolve(true);
           } else if (st.state === 'ERROR' || st.state === 'DISCONNECTED') {
-            cleanup();
+            cleanupWait();
             resolve(false);
           }
         };
 
-        const cleanup = () => {
+        cleanupWait = () => {
           clearTimeout(timer);
           this.removeListener('status', onStatus);
         };
         this.on('status', onStatus);
       });
 
+      try {
+        await this.connect(srv);
+      } catch (err) {
+        cleanupWait();
+        if (i === list.length - 1) throw err;
+        continue;
+      }
+
+      const ok = await statusWait;
       if (ok) {
         return { ok: true, server: srv };
       }
@@ -439,7 +549,7 @@ class VpnEngine extends EventEmitter {
       }
       await this.disconnect(true).catch(() => {});
     }
-    throw new Error(`All ${list.length} failover relays failed to establish a tunnel.`);
+    throw new Error(this.lastError || `All ${list.length} failover relays failed to establish a tunnel.`);
   }
 
   async disconnect(preserveFailover = false) {
