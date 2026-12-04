@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
-  <title>AegisVPN — Hardened OpenVPN Client</title>
+  <title>AegisVPN — OpenVPN Client</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -376,13 +376,13 @@
           <div class="log-terminal card" id="logTerminal"></div>
         </section>
 
-        <!-- UPDATES & GITHUB RELEASES VIEW -->
+        <!-- UPDATES VIEW -->
         <section class="view" id="view-updates">
           <div class="security-grid">
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h3>GitHub Releases Auto-Updater</h3>
+                  <h3>Application Updates</h3>
                   <p class="card-sub" id="updaterModeSub">Checking update engine mode...</p>
                 </div>
                 <button class="btn btn-primary" id="btnCheckUpdates">Check for Updates</button>
@@ -392,20 +392,9 @@
                 <div class="setting-item">
                   <div>
                     <div class="setting-title">Installed Version</div>
-                    <div class="setting-desc" id="updaterVersionInfo">v1.0.0</div>
+                    <div class="setting-desc" id="updaterVersionInfo">v1.4.0</div>
                   </div>
                   <span class="tag pfo" id="updaterStateTag">IDLE</span>
-                </div>
-
-                <div class="setting-item">
-                  <div style="flex:1">
-                    <div class="setting-title">GitHub Repository (owner/repo)</div>
-                    <div class="setting-desc">Points the auto-updater to your GitHub Releases feed (<code>latest.yml</code> &amp; installer <code>.exe</code>).</div>
-                  </div>
-                  <div style="display:flex;gap:6px;align-items:center">
-                    <input type="text" id="updaterRepoInput" class="select-input" style="width:210px" placeholder="username/aegis-vpn" />
-                    <button class="btn btn-ghost btn-sm" id="btnSaveRepo">Save</button>
-                  </div>
                 </div>
               </div>
 
@@ -416,30 +405,21 @@
 
               <div class="diag-box" style="margin-top:12px">
                 <h4>UPDATE STATUS</h4>
-                <div id="updaterMessage">Click "Check for Updates" to query GitHub Releases.</div>
+                <div id="updaterMessage">Click "Check for Updates" to check for new releases.</div>
               </div>
 
               <div style="display:flex;gap:10px;margin-top:14px">
-                <button class="btn btn-primary hidden" id="btnDownloadUpdate">Download Update</button>
+                <button class="btn btn-primary hidden" id="btnDownloadUpdate">Update Now</button>
                 <button class="btn btn-primary hidden" id="btnInstallUpdate">Restart &amp; Install Now</button>
               </div>
             </div>
 
             <div class="card">
-              <h3>Release Notes &amp; Feed Resilience</h3>
-              <p class="card-sub">Multi-tier API resilience ensures servers stay available</p>
-              <div class="diag-box" style="margin-top:12px">
-                <h4>FEED FALLBACK CHAIN</h4>
-                <div class="setting-desc">
-                  1. <strong>ProxyFreeOnly Primary</strong> (<code>/api/free-vpn-list</code>)<br/>
-                  2. <strong>ProxyFreeOnly Mirror</strong> (<code>/api/data/vpn-list</code>)<br/>
-                  3. <strong>VPNGate Direct</strong> (HTTPS &amp; HTTP fallback)<br/>
-                  4. <strong>Local Cache &amp; Built-in Bootstrap Seed</strong> (works offline from APIs!)
-                </div>
-              </div>
+              <h3>Release Notes</h3>
+              <p class="card-sub">Changes included in the latest release</p>
               <div class="diag-box" style="margin-top:12px;flex:1">
-                <h4>LATEST RELEASE NOTES</h4>
-                <pre class="ovpn-pre" id="updaterReleaseNotes" style="max-height:220px;margin-top:6px">No release notes loaded yet.</pre>
+                <h4>WHAT'S NEW</h4>
+                <pre class="ovpn-pre" id="updaterReleaseNotes" style="max-height:290px;margin-top:6px">No release notes loaded yet.</pre>
               </div>
             </div>
           </div>
@@ -468,11 +448,32 @@
         <button class="icon-btn" id="btnCloseAdminModal">&#10005;</button>
       </div>
       <p class="modal-text">
-        Creating a kernel-level <strong>Wintun</strong> VPN adapter and arming the <strong>Windows Defender Firewall Kill Switch</strong> requires Administrator privileges.
+        Creating a virtual VPN network adapter and arming the firewall kill switch requires Administrator privileges.
       </p>
       <div class="modal-footer">
         <button class="btn btn-ghost" id="btnDismissAdmin">Cancel</button>
-        <button class="btn btn-primary" id="btnElevateNow">Relaunch as Administrator (UAC)</button>
+        <button class="btn btn-primary" id="btnElevateNow">Relaunch as Administrator</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Update Available Popup Modal -->
+  <div class="modal-backdrop hidden" id="updateModal">
+    <div class="modal-card small">
+      <div class="modal-header">
+        <h3 id="updateModalTitle">Update Available</h3>
+        <button class="icon-btn" id="btnCloseUpdateModal">&#10005;</button>
+      </div>
+      <p class="modal-text" id="updateModalSubtitle">A new version of AegisVPN is available.</p>
+      <pre class="ovpn-pre hidden" id="updateModalNotes" style="max-height:160px"></pre>
+      <div class="probe-banner hidden" id="updateModalProgressWrap">
+        <span id="updateModalProgressText">Downloading...</span>
+        <div class="progress-track"><div class="progress-fill" id="updateModalProgressFill"></div></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" id="btnUpdateLater">Later</button>
+        <button class="btn btn-primary" id="btnModalDownload">Update Now</button>
+        <button class="btn btn-primary hidden" id="btnModalInstall">Restart &amp; Install</button>
       </div>
     </div>
   </div>

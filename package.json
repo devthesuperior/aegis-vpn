@@ -1,6 +1,6 @@
 {
   "name": "aegis-vpn",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Fast, lightweight OpenVPN client for Windows and Linux with DNS/IPv6 leak protection and firewall kill switch.",
   "main": "src/main/main.js",
   "author": "devthesuperior",
@@ -75,7 +75,7 @@
     "linux": {
       "icon": "assets/icon.png",
       "category": "Network",
-      "synopsis": "Hardened OpenVPN client with DNS/IPv6 leak protection and kill switch",
+      "synopsis": "OpenVPN client with DNS/IPv6 leak protection and firewall kill switch",
       "maintainer": "devthesuperior <devthesuperior@users.noreply.github.com>",
       "target": [
         {

@@ -28,12 +28,11 @@ contextBridge.exposeInMainWorld('aegis', {
   disconnectVpn: () => ipcRenderer.invoke('vpn:disconnect'),
   getVpnStatus: () => ipcRenderer.invoke('vpn:status'),
 
-  // GitHub Auto-Updater
+  // Updates
   getUpdaterStatus: () => ipcRenderer.invoke('updater:getStatus'),
   checkForUpdates: () => ipcRenderer.invoke('updater:check'),
   downloadUpdate: () => ipcRenderer.invoke('updater:download'),
   installUpdate: () => ipcRenderer.invoke('updater:install'),
-  setUpdaterRepo: (slug) => ipcRenderer.invoke('updater:setRepo', slug),
 
   // Events
   onVpnStatus: (cb) => {

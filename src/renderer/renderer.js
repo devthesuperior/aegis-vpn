@@ -21,6 +21,7 @@ const state = {
   trafficHistory: Array.from({ length: 45 }, () => ({ rx: 0, tx: 0 })),
   logs: [],
   timerInterval: null,
+  promptedUpdateVersion: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -777,15 +778,17 @@ function bindEvents() {
     $('probeProgressFill').style.width = `${pct}%`;
   });
 
-  // GitHub Updater bindings
-  $('btnCheckUpdates').addEventListener('click', () => window.aegis.checkForUpdates());
+  // Updates & popup bindings
+  $('btnCheckUpdates').addEventListener('click', () => {
+    state.promptedUpdateVersion = null;
+    window.aegis.checkForUpdates();
+  });
   $('btnDownloadUpdate').addEventListener('click', () => window.aegis.downloadUpdate());
   $('btnInstallUpdate').addEventListener('click', () => window.aegis.installUpdate());
-  $('btnSaveRepo').addEventListener('click', async () => {
-    const st = await window.aegis.setUpdaterRepo($('updaterRepoInput').value);
-    renderUpdaterStatus(st);
-    showToast(`Update source set to ${st.repoSlug}`);
-  });
+  $('btnModalDownload').addEventListener('click', () => window.aegis.downloadUpdate());
+  $('btnModalInstall').addEventListener('click', () => window.aegis.installUpdate());
+  $('btnCloseUpdateModal').addEventListener('click', () => $('updateModal').classList.add('hidden'));
+  $('btnUpdateLater').addEventListener('click', () => $('updateModal').classList.add('hidden'));
   window.aegis.onUpdaterStatus((st) => renderUpdaterStatus(st));
 }
 
@@ -795,17 +798,13 @@ function renderUpdaterStatus(st) {
   $('updaterModeSub').textContent =
     st.platform === 'linux'
       ? st.isAppImage
-        ? 'Linux AppImage mode — Full in-app auto-update via GitHub Releases'
-        : 'Linux DEB / System mode — Checks GitHub Releases & downloads new .deb/.AppImage'
+        ? 'Linux AppImage — In-app automatic updates enabled'
+        : 'Linux Package — Checks releases and opens latest package'
       : st.isPortable
-      ? 'Portable EXE mode — Checks GitHub Releases & downloads new release installer'
+      ? 'Portable EXE — Checks releases and opens latest installer'
       : st.isPackaged
-      ? 'Installed NSIS mode — Full in-app silent download & restart auto-update'
-      : 'Development mode — GitHub Releases API check active';
-
-  if (st.repoSlug && !$('updaterRepoInput').matches(':focus')) {
-    $('updaterRepoInput').value = st.repoSlug;
-  }
+      ? 'Installed App — Automatic in-app download & install'
+      : 'Development Mode — Update check active';
 
   const tag = $('updaterStateTag');
   tag.textContent = st.state.toUpperCase();
@@ -820,6 +819,39 @@ function renderUpdaterStatus(st) {
   if (st.state === 'downloading') {
     $('updateProgressText').textContent = `Downloading update: ${st.progress || 0}%`;
     $('updateProgressFill').style.width = `${st.progress || 0}%`;
+  }
+
+  // Update popup modal sync & auto-popup when a new version is detected
+  if (st.state === 'available' && st.latestVersion && state.promptedUpdateVersion !== st.latestVersion) {
+    state.promptedUpdateVersion = st.latestVersion;
+    $('updateModalTitle').textContent = `Update Available — v${st.latestVersion}`;
+    $('updateModalSubtitle').textContent = st.canAutoInstall
+      ? `A new version (v${st.latestVersion}) is ready to download and install right inside AegisVPN.`
+      : `A new version (v${st.latestVersion}) is available. Click Update Now to download the latest build.`;
+    if (st.releaseNotes && st.releaseNotes.trim()) {
+      $('updateModalNotes').textContent = st.releaseNotes.trim();
+      $('updateModalNotes').classList.remove('hidden');
+    } else {
+      $('updateModalNotes').classList.add('hidden');
+    }
+    $('updateModalProgressWrap').classList.add('hidden');
+    $('btnModalDownload').classList.remove('hidden');
+    $('btnModalInstall').classList.add('hidden');
+    $('btnUpdateLater').classList.remove('hidden');
+    $('updateModal').classList.remove('hidden');
+  } else if (st.state === 'downloading') {
+    $('updateModalProgressWrap').classList.remove('hidden');
+    $('updateModalProgressText').textContent = `Downloading update: ${st.progress || 0}%`;
+    $('updateModalProgressFill').style.width = `${st.progress || 0}%`;
+    $('btnModalDownload').classList.add('hidden');
+    $('btnModalInstall').classList.add('hidden');
+  } else if (st.state === 'downloaded') {
+    $('updateModalTitle').textContent = `Update Ready — v${st.latestVersion}`;
+    $('updateModalSubtitle').textContent = 'Download complete. Restart AegisVPN now to apply the update.';
+    $('updateModalProgressWrap').classList.add('hidden');
+    $('btnModalDownload').classList.add('hidden');
+    $('btnModalInstall').classList.remove('hidden');
+    $('updateModal').classList.remove('hidden');
   }
 }
 

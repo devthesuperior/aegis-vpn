@@ -1,7 +1,8 @@
 const EventEmitter = require('events');
 const { shell } = require('electron');
-const path = require('path');
-const fs = require('fs');
+
+const GITHUB_OWNER = 'devthesuperior';
+const GITHUB_REPO = 'aegis-vpn';
 
 let autoUpdater = null;
 try {
@@ -22,28 +23,12 @@ function compareSemver(a, b) {
   return 0;
 }
 
-function readPublishConfig(app) {
-  try {
-    const pkgPath = path.join(app.getAppPath(), 'package.json');
-    if (fs.existsSync(pkgPath)) {
-      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
-      const pub = Array.isArray(pkg.build?.publish) ? pkg.build.publish[0] : pkg.build?.publish;
-      if (pub && pub.owner && pub.repo) {
-        return { owner: pub.owner, repo: pub.repo };
-      }
-    }
-  } catch {
-    // ignore
-  }
-  return { owner: 'YOUR_GITHUB_USERNAME', repo: 'aegis-vpn' };
-}
-
 class GitHubUpdater extends EventEmitter {
   constructor(app) {
     super();
     this.app = app;
     this.status = {
-      state: 'idle', // idle | checking | available | up-to-date | downloading | downloaded | error | unconfigured
+      state: 'idle', // idle | checking | available | up-to-date | downloading | downloaded | error
       currentVersion: app.getVersion(),
       latestVersion: null,
       releaseNotes: '',
@@ -54,37 +39,10 @@ class GitHubUpdater extends EventEmitter {
       isAppImage: Boolean(process.env.APPIMAGE),
       platform: process.platform,
       isPackaged: app.isPackaged,
-      repoSlug: '',
+      canAutoInstall: this.canUseNativeUpdater(),
       message: '',
     };
-    this.configuredRepo = readPublishConfig(app);
-    this.status.repoSlug = `${this.configuredRepo.owner}/${this.configuredRepo.repo}`;
     this.wireAutoUpdater();
-  }
-
-  setRepoSlug(slug) {
-    const clean = String(slug || '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '');
-    const parts = clean.split('/').filter(Boolean);
-    if (parts.length === 2) {
-      this.configuredRepo = { owner: parts[0], repo: parts[1] };
-      this.status.repoSlug = `${parts[0]}/${parts[1]}`;
-      if (autoUpdater && this.canUseNativeUpdater()) {
-        autoUpdater.setFeedURL({
-          provider: 'github',
-          owner: parts[0],
-          repo: parts[1],
-        });
-      }
-    }
-    return this.status.repoSlug;
-  }
-
-  isRepoConfigured() {
-    return (
-      this.configuredRepo.owner &&
-      this.configuredRepo.repo &&
-      !this.configuredRepo.owner.includes('YOUR_GITHUB')
-    );
   }
 
   canUseNativeUpdater() {
@@ -95,7 +53,11 @@ class GitHubUpdater extends EventEmitter {
   }
 
   emitStatus(patch = {}) {
-    this.status = { ...this.status, ...patch };
+    this.status = {
+      ...this.status,
+      canAutoInstall: this.canUseNativeUpdater(),
+      ...patch,
+    };
     this.emit('status', this.status);
     return this.status;
   }
@@ -106,7 +68,7 @@ class GitHubUpdater extends EventEmitter {
     autoUpdater.autoInstallOnAppQuit = true;
 
     autoUpdater.on('checking-for-update', () => {
-      this.emitStatus({ state: 'checking', message: 'Checking GitHub Releases...' });
+      this.emitStatus({ state: 'checking', message: 'Checking for updates...' });
     });
 
     autoUpdater.on('update-available', (info) => {
@@ -117,8 +79,8 @@ class GitHubUpdater extends EventEmitter {
         state: 'available',
         latestVersion: info.version,
         releaseNotes: notes,
-        releaseUrl: `https://github.com/${this.status.repoSlug}/releases/tag/v${info.version}`,
-        message: `Update v${info.version} is available!`,
+        releaseUrl: `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/tag/v${info.version}`,
+        message: `Update v${info.version} is available.`,
       });
     });
 
@@ -126,7 +88,7 @@ class GitHubUpdater extends EventEmitter {
       this.emitStatus({
         state: 'up-to-date',
         latestVersion: info?.version || this.app.getVersion(),
-        message: `You are on the latest version (v${this.app.getVersion()}).`,
+        message: `You are running the latest version (v${this.app.getVersion()}).`,
       });
     });
 
@@ -143,44 +105,35 @@ class GitHubUpdater extends EventEmitter {
         state: 'downloaded',
         progress: 100,
         latestVersion: info.version,
-        message: `v${info.version} downloaded and verified. Ready to restart & install.`,
+        message: `Update v${info.version} is ready to install.`,
       });
     });
 
     autoUpdater.on('error', (err) => {
       this.emitStatus({
         state: 'error',
-        message: `Update check error: ${err?.message || err}`,
+        message: `Update check failed: ${err?.message || err}`,
       });
     });
   }
 
   async checkForUpdates() {
-    if (!this.isRepoConfigured()) {
-      return this.emitStatus({
-        state: 'unconfigured',
-        message:
-          'Set your GitHub repository (owner/repo) in Settings or package.json to enable live GitHub Releases updates.',
-      });
-    }
-
     if (this.canUseNativeUpdater()) {
       autoUpdater.setFeedURL({
         provider: 'github',
-        owner: this.configuredRepo.owner,
-        repo: this.configuredRepo.repo,
+        owner: GITHUB_OWNER,
+        repo: GITHUB_REPO,
       });
       await autoUpdater.checkForUpdates();
       return this.status;
     }
 
-    // Portable EXE / Dev Mode: check GitHub Releases REST API directly
-    this.emitStatus({ state: 'checking', message: `Checking github.com/${this.status.repoSlug}...` });
+    this.emitStatus({ state: 'checking', message: 'Checking for updates...' });
     try {
-      const apiUrl = `https://api.github.com/repos/${this.configuredRepo.owner}/${this.configuredRepo.repo}/releases/latest`;
+      const apiUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
       const res = await fetch(apiUrl, {
         headers: {
-          'User-Agent': 'AegisVPN-Updater/1.0',
+          'User-Agent': 'AegisVPN/1.4',
           Accept: 'application/vnd.github+json',
         },
         signal: AbortSignal.timeout(10000),
@@ -189,10 +142,10 @@ class GitHubUpdater extends EventEmitter {
         return this.emitStatus({
           state: 'up-to-date',
           latestVersion: this.app.getVersion(),
-          message: 'No GitHub releases published yet for this repository.',
+          message: `You are running the latest version (v${this.app.getVersion()}).`,
         });
       }
-      if (!res.ok) throw new Error(`GitHub API HTTP ${res.status}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
       const rel = await res.json();
       const latestVer = String(rel.tag_name || '').replace(/^v/i, '');
@@ -211,7 +164,7 @@ class GitHubUpdater extends EventEmitter {
           releaseNotes: rel.body || '',
           releaseUrl: rel.html_url,
           downloadUrl: exeAsset?.browser_download_url || rel.html_url,
-          message: `New release v${latestVer} available on GitHub!`,
+          message: `Update v${latestVer} is available.`,
         });
       }
       return this.emitStatus({
@@ -223,7 +176,7 @@ class GitHubUpdater extends EventEmitter {
     } catch (err) {
       return this.emitStatus({
         state: 'error',
-        message: `GitHub update check failed: ${err.message}`,
+        message: `Update check failed: ${err.message}`,
       });
     }
   }

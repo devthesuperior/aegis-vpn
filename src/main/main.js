@@ -38,7 +38,6 @@ function loadSettings() {
     killSwitch: false,
     autoReconnect: true,
     includeVpnGateExtras: true,
-    githubRepo: '',
     favorites: [],
   };
   try {
@@ -182,9 +181,6 @@ function registerIpc() {
     const updated = { ...loadSettings(), ...partial };
     saveSettings(updated);
     vpnEngine.updateSettings(updated);
-    if (partial.githubRepo !== undefined && updater) {
-      updater.setRepoSlug(partial.githubRepo);
-    }
     return updated;
   });
 
@@ -286,12 +282,6 @@ function registerIpc() {
   ipcMain.handle('updater:check', () => updater.checkForUpdates());
   ipcMain.handle('updater:download', () => updater.downloadOrOpenUpdate());
   ipcMain.handle('updater:install', () => updater.quitAndInstall());
-  ipcMain.handle('updater:setRepo', (_, slug) => {
-    const cleanSlug = updater.setRepoSlug(slug);
-    const current = loadSettings();
-    saveSettings({ ...current, githubRepo: cleanSlug });
-    return updater.status;
-  });
 }
 
 app.whenReady().then(() => {
@@ -300,9 +290,6 @@ app.whenReady().then(() => {
   vpnEngine.updateSettings(settings);
 
   updater = new GitHubUpdater(app);
-  if (settings.githubRepo) {
-    updater.setRepoSlug(settings.githubRepo);
-  }
   updater.on('status', (st) => {
     mainWindow?.webContents.send('updater:status-changed', st);
   });
@@ -328,9 +315,9 @@ app.whenReady().then(() => {
   createWindow();
   createTray();
 
-  // Check for GitHub updates cleanly in background if repo is configured
+  // Check for updates in the background shortly after launch
   setTimeout(() => {
-    if (updater && updater.isRepoConfigured()) {
+    if (updater) {
       updater.checkForUpdates().catch(() => {});
     }
   }, 4000);
