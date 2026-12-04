@@ -51,6 +51,8 @@ class GitHubUpdater extends EventEmitter {
       downloadUrl: null,
       progress: 0,
       isPortable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE),
+      isAppImage: Boolean(process.env.APPIMAGE),
+      platform: process.platform,
       isPackaged: app.isPackaged,
       repoSlug: '',
       message: '',
@@ -86,7 +88,10 @@ class GitHubUpdater extends EventEmitter {
   }
 
   canUseNativeUpdater() {
-    return Boolean(autoUpdater && this.app.isPackaged && !process.env.PORTABLE_EXECUTABLE_FILE);
+    if (!autoUpdater || !this.app.isPackaged) return false;
+    if (process.platform === 'win32') return !process.env.PORTABLE_EXECUTABLE_FILE;
+    if (process.platform === 'linux') return Boolean(process.env.APPIMAGE);
+    return false;
   }
 
   emitStatus(patch = {}) {
@@ -193,8 +198,11 @@ class GitHubUpdater extends EventEmitter {
       const latestVer = String(rel.tag_name || '').replace(/^v/i, '');
       const assets = Array.isArray(rel.assets) ? rel.assets : [];
       const exeAsset =
-        assets.find((a) => /Setup.*\.exe$/i.test(a.name)) ||
-        assets.find((a) => /\.exe$/i.test(a.name));
+        process.platform === 'linux'
+          ? assets.find((a) => /\.deb$/i.test(a.name)) ||
+            assets.find((a) => /\.AppImage$/i.test(a.name))
+          : assets.find((a) => /Setup.*\.exe$/i.test(a.name)) ||
+            assets.find((a) => /\.exe$/i.test(a.name));
 
       if (compareSemver(latestVer, this.app.getVersion()) > 0) {
         return this.emitStatus({

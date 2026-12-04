@@ -4,6 +4,7 @@ const path = require('path');
 const { isValidIPv4, isValidPort } = require('./ovpnSanitizer');
 
 const KILLSWITCH_GROUP = 'AegisVPN_KillSwitch';
+const LINUX_CHAIN = 'AEGISVPN_KS';
 
 function runExecFile(cmd, args, timeoutMs = 15000) {
   return new Promise((resolve) => {
@@ -27,6 +28,9 @@ function runPowerShell(script, timeoutMs = 15000) {
 }
 
 async function checkAdminPrivileges() {
+  if (process.platform !== 'win32') {
+    return typeof process.getuid === 'function' ? process.getuid() === 0 : false;
+  }
   const res = await runExecFile('net', ['session'], 5000);
   return res.ok;
 }
@@ -34,6 +38,21 @@ async function checkAdminPrivileges() {
 function relaunchAsAdmin(app) {
   const isPackaged = app.isPackaged;
   const exePath = process.execPath;
+
+  if (process.platform === 'linux') {
+    const args = [];
+    if (process.env.DISPLAY) args.push(`DISPLAY=${process.env.DISPLAY}`);
+    if (process.env.XAUTHORITY) args.push(`XAUTHORITY=${process.env.XAUTHORITY}`);
+    if (process.env.WAYLAND_DISPLAY) args.push(`WAYLAND_DISPLAY=${process.env.WAYLAND_DISPLAY}`);
+    const cmdArgs = ['env', ...args, exePath];
+    if (!isPackaged) {
+      cmdArgs.push(path.resolve(app.getAppPath()));
+    }
+    const child = spawn('pkexec', cmdArgs, { detached: true, stdio: 'ignore' });
+    child.unref();
+    return;
+  }
+
   const argList = isPackaged
     ? ''
     : ` -ArgumentList '${path.resolve(app.getAppPath()).replace(/'/g, "''")}'`;
@@ -60,6 +79,22 @@ async function getKillSwitchStatus(userDataDir) {
     }
   } catch {
     saved = null;
+  }
+
+  if (process.platform === 'linux') {
+    const res = await runExecFile('iptables', ['-L', LINUX_CHAIN, '-n'], 5000);
+    const active = res.ok;
+    return {
+      active,
+      ruleCount: active ? res.stdout.split('\n').length : 0,
+      blockedProfiles: active ? 1 : 0,
+      staleRecoveryNeeded: Boolean(saved?.active && active),
+      targetIp: saved?.targetIp || null,
+    };
+  }
+
+  if (process.platform !== 'win32') {
+    return { active: false, ruleCount: 0, blockedProfiles: 0, staleRecoveryNeeded: false, targetIp: null };
   }
 
   const res = await runPowerShell(
@@ -89,23 +124,79 @@ async function getKillSwitchStatus(userDataDir) {
   };
 }
 
+async function enableKillSwitchLinux({ userDataDir, serverIp, serverPort, proto }) {
+  const safeProto = proto === 'udp' ? 'udp' : 'tcp';
+  const statePath = getKillSwitchStatePath(userDataDir);
+  fs.writeFileSync(statePath, JSON.stringify({ active: true, targetIp: serverIp }, null, 2), 'utf-8');
+
+  // Clean any leftover chain first
+  await disableKillSwitchLinux(userDataDir, true).catch(() => {});
+
+  const cmds = [
+    ['-N', LINUX_CHAIN],
+    ['-A', LINUX_CHAIN, '-o', 'lo', '-j', 'ACCEPT'],
+    ['-A', LINUX_CHAIN, '-m', 'conntrack', '--ctstate', 'ESTABLISHED,RELATED', '-j', 'ACCEPT'],
+    ['-A', LINUX_CHAIN, '-d', '10.0.0.0/8', '-j', 'ACCEPT'],
+    ['-A', LINUX_CHAIN, '-d', '172.16.0.0/12', '-j', 'ACCEPT'],
+    ['-A', LINUX_CHAIN, '-d', '192.168.0.0/16', '-j', 'ACCEPT'],
+    ['-A', LINUX_CHAIN, '-p', 'udp', '--dport', '67:68', '-j', 'ACCEPT'],
+    ['-A', LINUX_CHAIN, '-p', safeProto, '-d', serverIp, '--dport', String(Number(serverPort)), '-j', 'ACCEPT'],
+    ['-A', LINUX_CHAIN, '-o', 'tun+', '-j', 'ACCEPT'],
+    ['-A', LINUX_CHAIN, '-j', 'DROP'],
+    ['-I', 'OUTPUT', '1', '-j', LINUX_CHAIN],
+  ];
+
+  for (const args of cmds) {
+    const res = await runExecFile('iptables', args, 5000);
+    if (!res.ok) {
+      await disableKillSwitchLinux(userDataDir, true).catch(() => {});
+      throw new Error(`iptables Kill Switch failed (${args.join(' ')}): ${res.stderr || res.stdout}`);
+    }
+  }
+  return { armed: true, serverIp, serverPort, proto: safeProto.toUpperCase() };
+}
+
+async function disableKillSwitchLinux(userDataDir, quiet = false) {
+  await runExecFile('iptables', ['-D', 'OUTPUT', '-j', LINUX_CHAIN], 5000);
+  await runExecFile('iptables', ['-F', LINUX_CHAIN], 5000);
+  const res = await runExecFile('iptables', ['-X', LINUX_CHAIN], 5000);
+  const statePath = getKillSwitchStatePath(userDataDir);
+  if (fs.existsSync(statePath)) {
+    try {
+      fs.unlinkSync(statePath);
+    } catch {
+      // ignore
+    }
+  }
+  if (!quiet && !res.ok && !res.stderr.includes('No chain')) {
+    throw new Error(`Failed to reset iptables Kill Switch: ${res.stderr || res.stdout}`);
+  }
+  return { armed: false };
+}
+
 /**
- * Arms Windows Defender Firewall Kill Switch so non-VPN outbound traffic is
- * blocked if the tunnel drops. Requires Administrator privileges.
+ * Arms OS Firewall Kill Switch (Windows WFP or Linux iptables) so non-VPN
+ * outbound traffic is blocked if the tunnel drops. Requires Admin/root.
  */
 async function enableKillSwitch({ userDataDir, serverIp, serverPort, proto, openvpnPath }) {
   if (!isValidIPv4(serverIp)) throw new Error('Kill Switch rejected invalid server IP');
   if (!isValidPort(serverPort)) throw new Error('Kill Switch rejected invalid server port');
   const isAdmin = await checkAdminPrivileges();
   if (!isAdmin) {
-    throw new Error('Administrator privileges are required to arm the Windows Firewall Kill Switch.');
+    throw new Error('Administrator/root privileges are required to arm the Firewall Kill Switch.');
+  }
+
+  if (process.platform === 'linux') {
+    return enableKillSwitchLinux({ userDataDir, serverIp, serverPort, proto });
+  }
+  if (process.platform !== 'win32') {
+    throw new Error(`Kill Switch is not supported on ${process.platform}`);
   }
 
   const safeProto = proto === 'udp' ? 'UDP' : 'TCP';
   const safeOpenvpnPath = String(openvpnPath || '').replace(/'/g, "''");
   const statePath = getKillSwitchStatePath(userDataDir);
 
-  // Capture existing outbound profile policies before modifying
   if (!fs.existsSync(statePath)) {
     const profRes = await runPowerShell(
       `Get-NetFirewallProfile | Select-Object Name, DefaultOutboundAction | ConvertTo-Json -Compress`
@@ -119,7 +210,7 @@ async function enableKillSwitch({ userDataDir, serverIp, serverPort, proto, open
       try {
         previousProfiles = JSON.parse(profRes.stdout);
       } catch {
-        // fallback to default NotConfigured
+        // fallback
       }
     }
     fs.writeFileSync(
@@ -133,33 +224,23 @@ async function enableKillSwitch({ userDataDir, serverIp, serverPort, proto, open
     $ErrorActionPreference = 'Stop'
     Remove-NetFirewallRule -Group '${KILLSWITCH_GROUP}' -ErrorAction SilentlyContinue
 
-    # Allow loopback & local LAN
     New-NetFirewallRule -DisplayName 'AegisVPN KS Loopback' -Group '${KILLSWITCH_GROUP}' -Direction Outbound -Action Allow -RemoteAddress 127.0.0.0/8 | Out-Null
     New-NetFirewallRule -DisplayName 'AegisVPN KS LAN 10' -Group '${KILLSWITCH_GROUP}' -Direction Outbound -Action Allow -RemoteAddress 10.0.0.0/8 | Out-Null
     New-NetFirewallRule -DisplayName 'AegisVPN KS LAN 172' -Group '${KILLSWITCH_GROUP}' -Direction Outbound -Action Allow -RemoteAddress 172.16.0.0/12 | Out-Null
     New-NetFirewallRule -DisplayName 'AegisVPN KS LAN 192' -Group '${KILLSWITCH_GROUP}' -Direction Outbound -Action Allow -RemoteAddress 192.168.0.0/16 | Out-Null
-
-    # Allow DHCP
     New-NetFirewallRule -DisplayName 'AegisVPN KS DHCP' -Group '${KILLSWITCH_GROUP}' -Direction Outbound -Action Allow -Protocol UDP -RemotePort 67,68 | Out-Null
-
-    # Allow encrypted OpenVPN handshake & transport to active server only
     New-NetFirewallRule -DisplayName 'AegisVPN KS Endpoint' -Group '${KILLSWITCH_GROUP}' -Direction Outbound -Action Allow -Protocol ${safeProto} -RemoteAddress ${serverIp} -RemotePort ${Number(serverPort)} | Out-Null
-
-    # Allow OpenVPN binary & Wintun/OpenVPN virtual interfaces
     ${
       safeOpenvpnPath
         ? `New-NetFirewallRule -DisplayName 'AegisVPN KS Engine' -Group '${KILLSWITCH_GROUP}' -Direction Outbound -Action Allow -Program '${safeOpenvpnPath}' -RemoteAddress ${serverIp} | Out-Null`
         : ''
     }
     New-NetFirewallRule -DisplayName 'AegisVPN KS Wintun' -Group '${KILLSWITCH_GROUP}' -Direction Outbound -Action Allow -InterfaceAlias '*Wintun*','*OpenVPN*','*TAP*','*Aegis*' | Out-Null
-
-    # Set default outbound action to Block across all profiles
     Set-NetFirewallProfile -Profile Domain,Private,Public -DefaultOutboundAction Block
   `;
 
   const res = await runPowerShell(psScript, 20000);
   if (!res.ok) {
-    // Roll back on failure so we never leave the user offline
     await disableKillSwitch(userDataDir).catch(() => {});
     throw new Error(`Failed to arm Kill Switch: ${res.stderr || res.stdout}`);
   }
@@ -170,7 +251,11 @@ async function enableKillSwitch({ userDataDir, serverIp, serverPort, proto, open
 async function disableKillSwitch(userDataDir) {
   const isAdmin = await checkAdminPrivileges();
   if (!isAdmin) {
-    throw new Error('Administrator privileges are required to reset Windows Firewall rules.');
+    throw new Error('Administrator/root privileges are required to reset Firewall rules.');
+  }
+
+  if (process.platform === 'linux') {
+    return disableKillSwitchLinux(userDataDir, false);
   }
 
   const statePath = getKillSwitchStatePath(userDataDir);

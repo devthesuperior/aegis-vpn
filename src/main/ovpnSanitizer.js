@@ -117,6 +117,7 @@ function sanitizeOvpnConfig(rawOvpn, options = {}) {
     blockOutsideDns = true,
     blockIpv6 = true,
     useWintun = true,
+    platform = process.platform,
     overridePort = null,
     overrideProto = null,
   } = options;
@@ -267,10 +268,10 @@ function sanitizeOvpnConfig(rawOvpn, options = {}) {
     hardeningLines.push('remote-cert-tls server');
   }
 
-  if (useWintun) {
+  if (platform === 'win32' && useWintun) {
     hardeningLines.push('windows-driver wintun');
   }
-  if (blockOutsideDns) {
+  if (platform === 'win32' && blockOutsideDns) {
     hardeningLines.push('block-outside-dns');
   }
   if (blockIpv6) {

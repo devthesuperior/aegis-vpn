@@ -155,6 +155,7 @@ function registerIpc() {
     ]);
     const bin = vpnEngine.resolveOpenVpnBinary();
     return {
+      platform: process.platform,
       isAdmin,
       killSwitchStatus: ksStatus,
       publicIp: ipInfo,
@@ -202,7 +203,8 @@ function registerIpc() {
       dnsMode: settings.dnsMode,
       blockOutsideDns: settings.blockOutsideDns,
       blockIpv6: settings.blockIpv6,
-      useWintun: Boolean(bin?.hasWintun),
+      useWintun: process.platform === 'win32' && Boolean(bin?.hasWintun),
+      platform: process.platform,
       overridePort: server.detectedPort || server.port,
       overrideProto: server.detectedProto || server.proto,
     });

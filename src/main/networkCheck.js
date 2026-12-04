@@ -1,7 +1,27 @@
 const { execFile } = require('child_process');
+const fs = require('fs');
 const dns = require('dns').promises;
 
 function fetchDnsAdapters() {
+  if (process.platform === 'linux') {
+    return new Promise((resolve) => {
+      try {
+        const resolv = fs.readFileSync('/etc/resolv.conf', 'utf-8');
+        const servers = resolv
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter((l) => l.startsWith('nameserver '))
+          .map((l) => l.split(/\s+/)[1])
+          .filter(Boolean);
+        resolve(servers.length > 0 ? [{ adapter: '/etc/resolv.conf', servers }] : []);
+      } catch {
+        resolve([]);
+      }
+    });
+  }
+  if (process.platform !== 'win32') {
+    return Promise.resolve([]);
+  }
   return new Promise((resolve) => {
     execFile(
       'powershell.exe',

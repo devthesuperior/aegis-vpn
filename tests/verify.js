@@ -47,16 +47,28 @@ async function main() {
     blockOutsideDns: true,
     blockIpv6: true,
     useWintun: true,
+    platform: 'win32',
   });
   assert.ok(!sanitized.config.includes('calc.exe'), 'Must strip up command');
   assert.ok(!sanitized.config.includes('evil.bat'), 'Must strip down command');
   assert.ok(!sanitized.config.includes('evil.dll'), 'Must strip plugin');
   assert.ok(sanitized.config.includes('script-security 0'), 'Must enforce script-security 0');
-  assert.ok(sanitized.config.includes('block-outside-dns'), 'Must enforce block-outside-dns');
+  assert.ok(sanitized.config.includes('block-outside-dns'), 'Must enforce block-outside-dns on win32');
   assert.ok(sanitized.config.includes('block-ipv6'), 'Must enforce block-ipv6');
-  assert.ok(sanitized.config.includes('windows-driver wintun'), 'Must enforce wintun');
+  assert.ok(sanitized.config.includes('windows-driver wintun'), 'Must enforce wintun on win32');
   assert.ok(sanitized.config.includes('dhcp-option DNS 9.9.9.9'), 'Must enforce Quad9 DNS');
   assert.strictEqual(sanitized.meta.strippedCount, 5);
+
+  const linuxSanitized = sanitizeOvpnConfig(maliciousOvpn, {
+    dnsMode: 'quad9',
+    blockOutsideDns: true,
+    blockIpv6: true,
+    useWintun: false,
+    platform: 'linux',
+  });
+  assert.ok(!linuxSanitized.config.includes('windows-driver'), 'Must omit windows-driver on linux');
+  assert.ok(!linuxSanitized.config.includes('block-outside-dns'), 'Must omit block-outside-dns on linux');
+  assert.ok(linuxSanitized.config.includes('script-security 0'), 'Must enforce script-security 0 on linux');
 
   assert.throws(() => {
     sanitizeOvpnConfig('client\nremote 8.8.8.8 443\ncipher none\n<ca>\n-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n</ca>');

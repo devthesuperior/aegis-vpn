@@ -132,19 +132,24 @@ async function refreshSystemInfo() {
   try {
     const info = await window.aegis.getSystemInfo();
     state.isAdmin = info.isAdmin;
+    const isLinux = info.platform === 'linux';
     $('versionPill').textContent = `v${info.appVersion || '1.0.0'}`;
 
     const badge = $('adminBadge');
     badge.classList.remove('admin-ok', 'admin-warn');
     if (info.isAdmin) {
       badge.classList.add('admin-ok');
-      $('adminBadgeText').textContent = 'Admin Shield Active';
+      $('adminBadgeText').textContent = isLinux ? 'Root Shield Active' : 'Admin Shield Active';
     } else {
       badge.classList.add('admin-warn');
-      $('adminBadgeText').textContent = 'Elevate (UAC) to Connect';
+      $('adminBadgeText').textContent = isLinux ? 'Elevate (pkexec) to Connect' : 'Elevate (UAC) to Connect';
     }
 
-    if (info.wintunAvailable) {
+    if (isLinux) {
+      $('postureEngineDesc').textContent = info.openvpnAvailable
+        ? 'Linux OpenVPN (/dev/net/tun) ready'
+        : 'Install openvpn: sudo apt install openvpn';
+    } else if (info.wintunAvailable) {
       $('postureEngineDesc').textContent = 'OpenVPN 2.5 + Wintun.dll ready';
     } else if (info.openvpnAvailable) {
       $('postureEngineDesc').textContent = 'System OpenVPN detected';
@@ -763,11 +768,16 @@ function bindEvents() {
 function renderUpdaterStatus(st) {
   if (!st) return;
   $('updaterVersionInfo').textContent = `v${st.currentVersion}${st.latestVersion ? ` · Latest: v${st.latestVersion}` : ''}`;
-  $('updaterModeSub').textContent = st.isPortable
-    ? 'Portable EXE mode — Checks GitHub Releases & downloads new release installer'
-    : st.isPackaged
-    ? 'Installed NSIS mode — Full in-app silent download & restart auto-update'
-    : 'Development mode — GitHub Releases API check active';
+  $('updaterModeSub').textContent =
+    st.platform === 'linux'
+      ? st.isAppImage
+        ? 'Linux AppImage mode — Full in-app auto-update via GitHub Releases'
+        : 'Linux DEB / System mode — Checks GitHub Releases & downloads new .deb/.AppImage'
+      : st.isPortable
+      ? 'Portable EXE mode — Checks GitHub Releases & downloads new release installer'
+      : st.isPackaged
+      ? 'Installed NSIS mode — Full in-app silent download & restart auto-update'
+      : 'Development mode — GitHub Releases API check active';
 
   if (st.repoSlug && !$('updaterRepoInput').matches(':focus')) {
     $('updaterRepoInput').value = st.repoSlug;

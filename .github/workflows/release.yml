@@ -1,4 +1,4 @@
-name: Release Windows EXE
+name: Release Windows & Linux
 
 on:
   push:
@@ -32,7 +32,31 @@ jobs:
       - name: Run unit & sanitizer checks
         run: npm run test:unit
 
-      - name: Build NSIS Installer + Portable EXE & Publish to GitHub Releases
+      - name: Build Windows Installer + Portable EXE & Publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npx electron-builder --win nsis portable --publish always
+
+  build-linux:
+    needs: build-windows
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit & sanitizer checks
+        run: npm run test:unit
+
+      - name: Build Linux AppImage + DEB & Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --linux AppImage deb --publish always

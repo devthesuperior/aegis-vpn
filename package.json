@@ -1,15 +1,16 @@
 {
   "name": "aegis-vpn",
-  "version": "1.0.0",
-  "description": "AegisVPN - Hardened OpenVPN Client with ProxyFreeOnly & VPNGate Server Aggregation, Leak Shield, Kill Switch, and GitHub Auto-Updates",
+  "version": "1.1.0",
+  "description": "AegisVPN - Cross-Platform (Windows & Linux) Hardened OpenVPN Client with ProxyFreeOnly & VPNGate Server Aggregation, Leak Shield, Kill Switch, and GitHub Auto-Updates",
   "main": "src/main/main.js",
-  "author": "AegisVPN",
+  "author": "devthesuperior",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
     "build:win": "electron-builder --win portable",
     "build:nsis": "electron-builder --win nsis",
     "build:all": "electron-builder --win nsis portable",
+    "build:linux": "electron-builder --linux deb AppImage",
     "test:unit": "node tests/verify.js"
   },
   "dependencies": {
@@ -31,13 +32,6 @@
       "assets/**/*",
       "package.json"
     ],
-    "extraResources": [
-      {
-        "from": "resources/bin",
-        "to": "bin",
-        "filter": ["**/*"]
-      }
-    ],
     "publish": [
       {
         "provider": "github",
@@ -49,6 +43,13 @@
     "win": {
       "icon": "assets/icon.ico",
       "requestedExecutionLevel": "asInvoker",
+      "extraResources": [
+        {
+          "from": "resources/bin",
+          "to": "bin",
+          "filter": ["**/*"]
+        }
+      ],
       "target": [
         {
           "target": "nsis",
@@ -70,6 +71,41 @@
     },
     "portable": {
       "artifactName": "AegisVPN-${version}-Portable.${ext}"
+    },
+    "linux": {
+      "icon": "assets/icon.png",
+      "category": "Network",
+      "synopsis": "Hardened OpenVPN client with DNS/IPv6 leak protection and kill switch",
+      "maintainer": "devthesuperior <devthesuperior@users.noreply.github.com>",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": ["x64"]
+        },
+        {
+          "target": "deb",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "appImage": {
+      "artifactName": "AegisVPN-${version}-x86_64.AppImage"
+    },
+    "deb": {
+      "artifactName": "AegisVPN-${version}-amd64.deb",
+      "depends": [
+        "openvpn",
+        "iptables",
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0"
+      ]
     }
   }
 }

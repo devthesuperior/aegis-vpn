@@ -55,6 +55,15 @@ class VpnEngine extends EventEmitter {
   }
 
   resolveOpenVpnBinary() {
+    if (process.platform === 'linux') {
+      const candidates = ['/usr/sbin/openvpn', '/usr/bin/openvpn', '/sbin/openvpn', '/usr/local/sbin/openvpn'];
+      for (const candidate of candidates) {
+        if (fs.existsSync(candidate)) {
+          return { exePath: candidate, binDir: path.dirname(candidate), hasWintun: false };
+        }
+      }
+      return null;
+    }
     const candidates = [
       path.join(process.resourcesPath || '', 'bin', 'openvpn.exe'),
       path.join(__dirname, '..', '..', 'resources', 'bin', 'openvpn.exe'),
@@ -117,12 +126,16 @@ class VpnEngine extends EventEmitter {
 
     const bin = this.resolveOpenVpnBinary();
     if (!bin) {
-      throw new Error('OpenVPN binary (openvpn.exe) not found in resources/bin or Program Files.');
+      throw new Error(
+        process.platform === 'linux'
+          ? 'OpenVPN binary not found. Install it with: sudo apt install openvpn'
+          : 'OpenVPN binary (openvpn.exe) not found in resources/bin or Program Files.'
+      );
     }
 
     const isAdmin = await checkAdminPrivileges();
     if (!isAdmin) {
-      throw new Error('ADMIN_REQUIRED: Creating a Wintun VPN tunnel requires Administrator privileges.');
+      throw new Error('ADMIN_REQUIRED: Creating a VPN tunnel requires Administrator/root privileges.');
     }
 
     this.intentionalStop = false;
@@ -140,7 +153,8 @@ class VpnEngine extends EventEmitter {
       dnsMode: this.settings.dnsMode,
       blockOutsideDns: this.settings.blockOutsideDns,
       blockIpv6: this.settings.blockIpv6,
-      useWintun: bin.hasWintun,
+      useWintun: process.platform === 'win32' && bin.hasWintun,
+      platform: process.platform,
       overridePort: server.detectedPort || server.port,
       overrideProto: server.detectedProto || server.proto,
     });
@@ -164,7 +178,8 @@ class VpnEngine extends EventEmitter {
     fs.writeFileSync(mgmtPassPath, `${mgmtPassword}\n`, { encoding: 'utf-8', mode: 0o600 });
 
     if (this.settings.killSwitch) {
-      this.emitLog('security', `Arming Windows Firewall Kill Switch for ${meta.remoteIp}:${meta.remotePort}...`);
+      const fwLabel = process.platform === 'linux' ? 'iptables' : 'Windows Firewall';
+      this.emitLog('security', `Arming ${fwLabel} Kill Switch for ${meta.remoteIp}:${meta.remotePort}...`);
       await enableKillSwitch({
         userDataDir: userData,
         serverIp: meta.remoteIp,
@@ -173,7 +188,7 @@ class VpnEngine extends EventEmitter {
         openvpnPath: bin.exePath,
       });
       this.killSwitchArmed = true;
-      this.emitLog('security', 'Windows Firewall Kill Switch armed.');
+      this.emitLog('security', `${fwLabel} Kill Switch armed.`);
       this.emitStatus();
     }
 
@@ -187,7 +202,9 @@ class VpnEngine extends EventEmitter {
       '--management-signal',
     ];
 
-    this.emitLog('info', `Starting OpenVPN (${bin.hasWintun ? 'Wintun driverless' : 'TAP'})...`);
+    const drvLabel =
+      process.platform === 'linux' ? 'Linux TUN' : bin.hasWintun ? 'Wintun driverless' : 'TAP';
+    this.emitLog('info', `Starting OpenVPN (${drvLabel})...`);
 
     const child = spawn(bin.exePath, args, {
       cwd: bin.binDir,
