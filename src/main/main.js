@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, Tray, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, Tray, dialog, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { VpnEngine } = require('./vpnEngine');
@@ -25,6 +25,20 @@ let tray = null;
 let vpnEngine = null;
 let updater = null;
 let isQuitting = false;
+let trayBalloonShown = false;
+
+const gotTheLock = app.requestSingleInstanceLock();
+if (!gotTheLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+}
 
 function getSettingsPath() {
   return path.join(app.getPath('userData'), 'settings.json');
@@ -81,51 +95,98 @@ function createWindow() {
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 
   mainWindow.on('close', (e) => {
-    if (!isQuitting && vpnEngine && (vpnEngine.state === 'CONNECTED' || vpnEngine.state === 'CONNECTING')) {
+    if (!isQuitting) {
       e.preventDefault();
-      mainWindow.hide();
+      hideToTray();
     }
   });
 }
 
+function hideToTray() {
+  if (!mainWindow) return;
+  mainWindow.hide();
+  if (tray && process.platform === 'win32' && !trayBalloonShown) {
+    trayBalloonShown = true;
+    try {
+      tray.displayBalloon({
+        title: 'AegisVPN is running in background',
+        content: 'Right-click the tray icon to turn off VPN or quit.',
+      });
+    } catch {
+      // ignore if notifications disabled
+    }
+  }
+}
+
+function updateTrayMenu(statusData = null) {
+  if (!tray) return;
+  const st = statusData?.state || vpnEngine?.state || 'DISCONNECTED';
+  const srv = statusData?.server || vpnEngine?.activeServer;
+  const isActive = st === 'CONNECTED' || st === 'CONNECTING' || vpnEngine?.killSwitchArmed;
+
+  const statusText =
+    st === 'CONNECTED' && srv
+      ? `Connected: ${srv.countryCode || ''} (${srv.ip})`
+      : st === 'CONNECTING' && srv
+      ? `Connecting: ${srv.ip}...`
+      : 'Status: Disconnected';
+
+  tray.setToolTip(
+    st === 'CONNECTED' && srv
+      ? `AegisVPN — Connected (${srv.countryCode || ''} ${srv.ip})`
+      : `AegisVPN — ${st}`
+  );
+
+  const contextMenu = Menu.buildFromTemplate([
+    { label: statusText, enabled: false },
+    { type: 'separator' },
+    {
+      label: 'Open AegisVPN',
+      click: () => {
+        if (mainWindow) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
+          mainWindow.focus();
+        }
+      },
+    },
+    {
+      label: 'Turn Off VPN',
+      enabled: Boolean(isActive),
+      click: async () => {
+        if (vpnEngine) await vpnEngine.disconnect().catch(() => {});
+      },
+    },
+    { type: 'separator' },
+    {
+      label: 'Quit AegisVPN',
+      click: async () => {
+        isQuitting = true;
+        if (vpnEngine) await vpnEngine.disconnect().catch(() => {});
+        app.quit();
+      },
+    },
+  ]);
+  tray.setContextMenu(contextMenu);
+}
+
 function createTray() {
   try {
-    const iconPath = path.join(__dirname, '..', '..', 'assets', 'icon.png');
-    tray = new Tray(iconPath);
-    tray.setToolTip('AegisVPN — Disconnected');
-    const contextMenu = Menu.buildFromTemplate([
-      {
-        label: 'Open AegisVPN',
-        click: () => {
-          if (mainWindow) {
-            mainWindow.show();
-            mainWindow.focus();
-          }
-        },
-      },
-      {
-        label: 'Disconnect VPN',
-        click: async () => {
-          if (vpnEngine) await vpnEngine.disconnect().catch(() => {});
-        },
-      },
-      { type: 'separator' },
-      {
-        label: 'Quit & Clean Up',
-        click: async () => {
-          isQuitting = true;
-          if (vpnEngine) await vpnEngine.disconnect().catch(() => {});
-          app.quit();
-        },
-      },
-    ]);
-    tray.setContextMenu(contextMenu);
-    tray.on('double-click', () => {
+    const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
+    const iconPath = path.join(__dirname, '..', '..', 'assets', iconFile);
+    const img = nativeImage.createFromPath(iconPath);
+    tray = new Tray(img.isEmpty() ? iconPath : img);
+    updateTrayMenu();
+
+    const restoreWindow = () => {
       if (mainWindow) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
         mainWindow.show();
         mainWindow.focus();
       }
-    });
+    };
+    tray.on('click', restoreWindow);
+    tray.on('double-click', restoreWindow);
   } catch {
     // Tray optional
   }
@@ -138,12 +199,8 @@ function registerIpc() {
     if (mainWindow.isMaximized()) mainWindow.unmaximize();
     else mainWindow.maximize();
   });
-  ipcMain.handle('window:close', async () => {
-    isQuitting = true;
-    if (vpnEngine) {
-      await vpnEngine.disconnect().catch(() => {});
-    }
-    app.quit();
+  ipcMain.handle('window:close', () => {
+    hideToTray();
   });
 
   ipcMain.handle('system:info', async () => {
@@ -296,13 +353,7 @@ app.whenReady().then(() => {
 
   vpnEngine.on('status', (data) => {
     mainWindow?.webContents.send('vpn:status-changed', data);
-    if (tray) {
-      tray.setToolTip(
-        data.state === 'CONNECTED'
-          ? `AegisVPN — Secured (${data.server?.countryCode || ''} ${data.server?.ip || ''})`
-          : `AegisVPN — ${data.state}`
-      );
-    }
+    updateTrayMenu(data);
   });
   vpnEngine.on('traffic', (data) => {
     mainWindow?.webContents.send('vpn:traffic', data);
@@ -333,7 +384,8 @@ app.on('before-quit', async (e) => {
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  // Keep background tray process alive unless explicitly quitting
+  if (isQuitting) {
     app.quit();
   }
 });
