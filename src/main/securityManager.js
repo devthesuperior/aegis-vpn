@@ -36,34 +36,44 @@ async function checkAdminPrivileges() {
 }
 
 function relaunchAsAdmin(app) {
-  const isPackaged = app.isPackaged;
-  const exePath = process.execPath;
+  return new Promise((resolve) => {
+    const isPackaged = app.isPackaged;
+    const exePath = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
 
-  if (process.platform === 'linux') {
-    const args = [];
-    if (process.env.DISPLAY) args.push(`DISPLAY=${process.env.DISPLAY}`);
-    if (process.env.XAUTHORITY) args.push(`XAUTHORITY=${process.env.XAUTHORITY}`);
-    if (process.env.WAYLAND_DISPLAY) args.push(`WAYLAND_DISPLAY=${process.env.WAYLAND_DISPLAY}`);
-    const cmdArgs = ['env', ...args, exePath];
-    if (!isPackaged) {
-      cmdArgs.push(path.resolve(app.getAppPath()));
+    if (process.platform === 'linux') {
+      const args = [];
+      if (process.env.DISPLAY) args.push(`DISPLAY=${process.env.DISPLAY}`);
+      if (process.env.XAUTHORITY) args.push(`XAUTHORITY=${process.env.XAUTHORITY}`);
+      if (process.env.WAYLAND_DISPLAY) args.push(`WAYLAND_DISPLAY=${process.env.WAYLAND_DISPLAY}`);
+      const cmdArgs = ['env', ...args, exePath];
+      if (!isPackaged) {
+        cmdArgs.push(path.resolve(app.getAppPath()));
+      }
+      const child = spawn('pkexec', cmdArgs, { detached: true, stdio: 'ignore' });
+      child.unref();
+      return resolve(true);
     }
-    const child = spawn('pkexec', cmdArgs, { detached: true, stdio: 'ignore' });
-    child.unref();
-    return;
-  }
 
-  const argList = isPackaged
-    ? ''
-    : ` -ArgumentList '${path.resolve(app.getAppPath()).replace(/'/g, "''")}'`;
-  const psCmd = `Start-Process -FilePath '${exePath.replace(/'/g, "''")}'${argList} -Verb RunAs`;
+    const argList =
+      isPackaged || process.env.PORTABLE_EXECUTABLE_FILE
+        ? ''
+        : ` -ArgumentList '${path.resolve(app.getAppPath()).replace(/'/g, "''")}'`;
+    const psCmd =
+      `$p = Start-Process -FilePath '${exePath.replace(/'/g, "''")}'${argList} -Verb RunAs -PassThru; ` +
+      `if ($p) { Write-Output $p.Id }`;
 
-  const child = spawn(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psCmd],
-    { detached: true, stdio: 'ignore', windowsHide: true }
-  );
-  child.unref();
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', psCmd],
+      { timeout: 30000, windowsHide: true },
+      (err, stdout) => {
+        if (err || !stdout || !stdout.trim()) {
+          return resolve(false);
+        }
+        resolve(true);
+      }
+    );
+  });
 }
 
 function getKillSwitchStatePath(userDataDir) {

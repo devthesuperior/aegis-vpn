@@ -722,7 +722,16 @@ function bindEvents() {
   $('btnCloseOvpnModal').addEventListener('click', () => $('ovpnModal').classList.add('hidden'));
   $('btnCloseAdminModal').addEventListener('click', () => $('adminModal').classList.add('hidden'));
   $('btnDismissAdmin').addEventListener('click', () => $('adminModal').classList.add('hidden'));
-  $('btnElevateNow').addEventListener('click', () => window.aegis.relaunchAsAdmin());
+  $('btnElevateNow').addEventListener('click', async () => {
+    $('btnElevateNow').disabled = true;
+    $('btnElevateNow').textContent = 'Waiting for UAC...';
+    const res = await window.aegis.relaunchAsAdmin();
+    if (!res?.ok) {
+      $('btnElevateNow').disabled = false;
+      $('btnElevateNow').textContent = 'Relaunch as Administrator (UAC)';
+      showToast(res?.error || 'Administrator elevation was cancelled.', true);
+    }
+  });
 
   // Main process streams
   window.aegis.onVpnStatus((st) => {

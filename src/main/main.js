@@ -166,10 +166,13 @@ function registerIpc() {
     };
   });
 
-  ipcMain.handle('system:relaunchAdmin', () => {
-    relaunchAsAdmin(app);
+  ipcMain.handle('system:relaunchAdmin', async () => {
+    const launched = await relaunchAsAdmin(app);
+    if (!launched) {
+      return { ok: false, error: 'Elevation was cancelled or failed to start.' };
+    }
     isQuitting = true;
-    setTimeout(() => app.quit(), 250);
+    setTimeout(() => app.quit(), 400);
     return { ok: true };
   });
 

@@ -1,7 +1,7 @@
 {
   "name": "aegis-vpn",
-  "version": "1.1.0",
-  "description": "AegisVPN - Cross-Platform (Windows & Linux) Hardened OpenVPN Client with ProxyFreeOnly & VPNGate Server Aggregation, Leak Shield, Kill Switch, and GitHub Auto-Updates",
+  "version": "1.2.0",
+  "description": "Fast, lightweight OpenVPN client for Windows and Linux with DNS/IPv6 leak protection and firewall kill switch.",
   "main": "src/main/main.js",
   "author": "devthesuperior",
   "license": "MIT",
@@ -42,7 +42,7 @@
     ],
     "win": {
       "icon": "assets/icon.ico",
-      "requestedExecutionLevel": "asInvoker",
+      "requestedExecutionLevel": "requireAdministrator",
       "extraResources": [
         {
           "from": "resources/bin",

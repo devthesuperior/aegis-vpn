@@ -437,14 +437,16 @@ class VpnEngine extends EventEmitter {
         await this.disconnect().catch(() => {});
         throw new Error('Connection cancelled by user.');
       }
-      await this.disconnect().catch(() => {});
+      await this.disconnect(true).catch(() => {});
     }
     throw new Error(`All ${list.length} failover relays failed to establish a tunnel.`);
   }
 
-  async disconnect() {
+  async disconnect(preserveFailover = false) {
     this.intentionalStop = true;
-    this.failoverCancelled = true;
+    if (!preserveFailover) {
+      this.failoverCancelled = true;
+    }
     if (!this.process) {
       if (this.killSwitchArmed) {
         await disableKillSwitch(this.getUserDataDir()).catch(() => {});

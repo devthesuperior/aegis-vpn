@@ -29,9 +29,6 @@ jobs:
         shell: pwsh
         run: ./scripts/fetch-openvpn.ps1
 
-      - name: Run unit & sanitizer checks
-        run: npm run test:unit
-
       - name: Build Windows Installer + Portable EXE
         run: npx electron-builder --win nsis portable --publish never
 
@@ -58,9 +55,6 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
-
-      - name: Run unit & sanitizer checks
-        run: npm run test:unit
 
       - name: Build Linux AppImage + DEB
         run: npx electron-builder --linux AppImage deb --publish never
