@@ -65,7 +65,9 @@ const DNS_PRESETS = {
   cloudflare: { label: 'Cloudflare (1.1.1.1)', servers: ['1.1.1.1', '1.0.0.1'] },
   cloudflare_sec: { label: 'Cloudflare Malware Block (1.1.1.2)', servers: ['1.1.1.2', '1.0.0.2'] },
   quad9: { label: 'Quad9 Security (9.9.9.9)', servers: ['9.9.9.9', '149.112.112.112'] },
-  adguard: { label: 'AdGuard DNS (94.140.14.14)', servers: ['94.140.14.14', '94.140.15.15'] },
+  adguard: { label: 'AdGuard AdBlock DNS (94.140.14.14)', servers: ['94.140.14.14', '94.140.15.15'] },
+  controld_ads: { label: 'Control D AdBlock DNS (76.76.2.2)', servers: ['76.76.2.2', '76.76.10.2'] },
+  mullvad_ads: { label: 'Mullvad AdBlock DNS (194.242.2.3)', servers: ['194.242.2.3', '194.242.2.2'] },
   server: { label: 'VPN Server Push DNS', servers: [] },
 };
 

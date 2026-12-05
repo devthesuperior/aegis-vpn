@@ -182,7 +182,10 @@ function syncSettingsUI() {
   $('secDnsBlock').checked = Boolean(s.blockOutsideDns);
   $('quickIpv6Block').checked = Boolean(s.blockIpv6);
   $('secIpv6Block').checked = Boolean(s.blockIpv6);
-  $('secDnsMode').value = s.dnsMode || 'cloudflare_sec';
+  $('quickAdBlock').checked = s.adBlock !== false;
+  $('secAdBlock').checked = s.adBlock !== false;
+  $('secAdBlockAlwaysOn').checked = Boolean(s.adBlockAlwaysOn);
+  $('secDnsMode').value = s.dnsMode || 'adguard';
   $('secAutoReconnect').checked = s.autoReconnect !== false;
   $('secIncludeExtras').checked = s.includeVpnGateExtras !== false;
 
@@ -198,6 +201,27 @@ function syncSettingsUI() {
   } else {
     $('postureKsDesc').textContent = 'Standby (Toggle to lock outbound)';
     $('postureKsIcon').className = 'posture-icon amber';
+  }
+
+  refreshAdBlockStatus();
+}
+
+async function refreshAdBlockStatus() {
+  try {
+    const ad = await window.aegis.getAdBlockStatus();
+    const enabled = state.settings.adBlock !== false;
+    if (ad.active) {
+      $('postureAdDesc').textContent = `Active · ${ad.domainCount.toLocaleString()} domains`;
+      $('postureAdIcon').className = 'posture-icon emerald';
+    } else if (enabled) {
+      $('postureAdDesc').textContent = `Armed on connect (${ad.domainCount.toLocaleString()} domains)`;
+      $('postureAdIcon').className = 'posture-icon cyan';
+    } else {
+      $('postureAdDesc').textContent = 'Disabled';
+      $('postureAdIcon').className = 'posture-icon amber';
+    }
+  } catch {
+    // ignore
   }
 }
 
@@ -692,6 +716,23 @@ function bindEvents() {
   bindDualToggle('quickKillSwitch', 'secKillSwitch', 'killSwitch');
   bindDualToggle('quickDnsBlock', 'secDnsBlock', 'blockOutsideDns');
   bindDualToggle('quickIpv6Block', 'secIpv6Block', 'blockIpv6');
+  bindDualToggle('quickAdBlock', 'secAdBlock', 'adBlock');
+
+  $('secAdBlockAlwaysOn').addEventListener('change', (e) => applySettings({ adBlockAlwaysOn: e.target.checked }));
+  $('btnRefreshAdBlock').addEventListener('click', async () => {
+    $('btnRefreshAdBlock').disabled = true;
+    $('btnRefreshAdBlock').textContent = 'Updating...';
+    try {
+      const st = await window.aegis.refreshAdBlockList();
+      showToast(`Ad Blocker list updated: ${st.domainCount.toLocaleString()} domains.`);
+      refreshAdBlockStatus();
+    } catch (err) {
+      showToast(`Ad Blocker update failed: ${err.message}`, true);
+    } finally {
+      $('btnRefreshAdBlock').disabled = false;
+      $('btnRefreshAdBlock').textContent = 'Update List';
+    }
+  });
 
   $('secDnsMode').addEventListener('change', (e) => applySettings({ dnsMode: e.target.value }));
   $('secAutoReconnect').addEventListener('change', (e) => applySettings({ autoReconnect: e.target.checked }));

@@ -1,6 +1,6 @@
 {
   "name": "aegis-vpn",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Fast, lightweight OpenVPN client for Windows and Linux with DNS/IPv6 leak protection and firewall kill switch.",
   "main": "src/main/main.js",
   "author": "devthesuperior",

@@ -21,6 +21,12 @@ const {
 } = require('./securityManager');
 const { getPublicIpInfo, runSecurityDiagnostics } = require('./networkCheck');
 const { GitHubUpdater } = require('./updater');
+const {
+  getAdBlockStatus,
+  refreshBlocklist,
+  enableHostsAdBlock,
+  disableHostsAdBlock,
+} = require('./adBlocker');
 
 let mainWindow = null;
 let tray = null;
@@ -48,11 +54,13 @@ function getSettingsPath() {
 
 function loadSettings() {
   const defaults = {
-    dnsMode: 'cloudflare_sec',
+    dnsMode: 'adguard',
     blockOutsideDns: true,
     blockIpv6: true,
     killSwitch: false,
     autoReconnect: true,
+    adBlock: true,
+    adBlockAlwaysOn: false,
     includeVpnGateExtras: true,
     favorites: [],
   };
@@ -236,19 +244,42 @@ function registerIpc() {
 
   ipcMain.handle('settings:get', () => loadSettings());
 
-  ipcMain.handle('settings:update', (_, partial) => {
+  ipcMain.handle('settings:update', async (_, partial) => {
     const updated = { ...loadSettings(), ...partial };
     saveSettings(updated);
     vpnEngine.updateSettings(updated);
+
+    const shouldBeArmed = Boolean(updated.adBlock) && (Boolean(updated.adBlockAlwaysOn) || vpnEngine.state === 'CONNECTED' || vpnEngine.state === 'CONNECTING');
+    if (shouldBeArmed) {
+      await enableHostsAdBlock(app.getPath('userData')).then((r) => {
+        vpnEngine.adBlockArmed = Boolean(r.active);
+      }).catch(() => {});
+    } else {
+      await disableHostsAdBlock(true).catch(() => {});
+      vpnEngine.adBlockArmed = false;
+    }
     return updated;
+  });
+
+  ipcMain.handle('adblock:status', () => getAdBlockStatus(app.getPath('userData')));
+  ipcMain.handle('adblock:refresh', async () => {
+    const res = await refreshBlocklist(app.getPath('userData'));
+    const s = loadSettings();
+    if (s.adBlock && (s.adBlockAlwaysOn || vpnEngine.state === 'CONNECTED')) {
+      await enableHostsAdBlock(app.getPath('userData')).catch(() => {});
+    }
+    vpnEngine.emitLog('security', `Updated Ad Blocker list (${res.count} domains from ${res.fetchedFeeds} feeds).`);
+    return getAdBlockStatus(app.getPath('userData'));
   });
 
   ipcMain.handle('security:resetKillSwitch', async () => {
     await disableKillSwitch(app.getPath('userData'));
     await disableIpv6LeakBlock(app.getPath('userData'), true).catch(() => {});
+    await disableHostsAdBlock(true).catch(() => {});
     vpnEngine.killSwitchArmed = false;
     vpnEngine.ipv6BlockArmed = false;
-    vpnEngine.emitLog('security', 'Emergency firewall reset completed — Kill Switch & IPv6 block cleared.');
+    vpnEngine.adBlockArmed = false;
+    vpnEngine.emitLog('security', 'Emergency firewall reset completed — Kill Switch, IPv6 block & Ad Blocker cleared.');
     vpnEngine.emitStatus();
     return { ok: true };
   });
@@ -351,6 +382,12 @@ app.whenReady().then(async () => {
   vpnEngine = new VpnEngine(app);
   vpnEngine.updateSettings(settings);
 
+  if (settings.adBlock && settings.adBlockAlwaysOn) {
+    await enableHostsAdBlock(app.getPath('userData')).catch(() => {});
+  } else {
+    await disableHostsAdBlock(true).catch(() => {});
+  }
+
   updater = new GitHubUpdater(app);
   updater.on('status', (st) => {
     mainWindow?.webContents.send('updater:status-changed', st);
@@ -380,10 +417,18 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', async (e) => {
-  if (!isQuitting && vpnEngine && (vpnEngine.process || vpnEngine.killSwitchArmed || vpnEngine.ipv6BlockArmed)) {
+  const s = loadSettings();
+  if (
+    !isQuitting &&
+    vpnEngine &&
+    (vpnEngine.process || vpnEngine.killSwitchArmed || vpnEngine.ipv6BlockArmed || (vpnEngine.adBlockArmed && !s.adBlockAlwaysOn))
+  ) {
     e.preventDefault();
     isQuitting = true;
     await vpnEngine.disconnect().catch(() => {});
+    if (!s.adBlockAlwaysOn) {
+      await disableHostsAdBlock(true).catch(() => {});
+    }
     app.quit();
   }
 });

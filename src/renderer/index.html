@@ -80,6 +80,11 @@
             <input type="checkbox" id="quickIpv6Block" checked />
             <span class="switch"></span>
           </label>
+          <label class="toggle-row">
+            <span>Web &amp; YT AdBlock</span>
+            <input type="checkbox" id="quickAdBlock" checked />
+            <span class="switch"></span>
+          </label>
         </div>
 
         <div class="ip-card">
@@ -194,6 +199,13 @@
               </div>
             </div>
             <div class="posture-card">
+              <div class="posture-icon emerald" id="postureAdIcon">A</div>
+              <div>
+                <div class="posture-title">Web &amp; YT AdBlock</div>
+                <div class="posture-desc" id="postureAdDesc">Ready (DNS + Hosts Shield)</div>
+              </div>
+            </div>
+            <div class="posture-card">
               <div class="posture-icon purple">T</div>
               <div>
                 <div class="posture-title">Virtual Adapter</div>
@@ -304,14 +316,41 @@
 
                 <div class="setting-item">
                   <div>
+                    <div class="setting-title">Web &amp; YouTube Ad Blocker</div>
+                    <div class="setting-desc" id="adBlockMetaDesc">Blocks web ad networks, popups, trackers, and YouTube ad/telemetry domains via AdGuard DNS + OS hosts filter. (In-stream encrypted video ads on googlevideo.com still require a browser blocker like uBlock Origin.)</div>
+                  </div>
+                  <div style="display:flex;gap:8px;align-items:center">
+                    <button class="btn btn-ghost btn-sm" id="btnRefreshAdBlock">Update List</button>
+                    <label class="toggle-only">
+                      <input type="checkbox" id="secAdBlock" checked />
+                      <span class="switch"></span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="setting-item">
+                  <div>
+                    <div class="setting-title">Keep Ad Blocker Active Always</div>
+                    <div class="setting-desc">Keeps OS hosts ad blocking active even when the VPN tunnel is disconnected.</div>
+                  </div>
+                  <label class="toggle-only">
+                    <input type="checkbox" id="secAdBlockAlwaysOn" />
+                    <span class="switch"></span>
+                  </label>
+                </div>
+
+                <div class="setting-item">
+                  <div>
                     <div class="setting-title">Encrypted DNS Resolver</div>
-                    <div class="setting-desc">Overrides ISP/server DNS with privacy-first resolvers inside the tunnel.</div>
+                    <div class="setting-desc">Overrides ISP/server DNS with privacy-first or ad-blocking resolvers inside the tunnel.</div>
                   </div>
                   <select id="secDnsMode" class="select-input">
+                    <option value="adguard">AdGuard AdBlock DNS (94.140.14.14)</option>
+                    <option value="controld_ads">Control D AdBlock DNS (76.76.2.2)</option>
+                    <option value="mullvad_ads">Mullvad AdBlock DNS (194.242.2.3)</option>
                     <option value="cloudflare_sec">Cloudflare Malware Block (1.1.1.2)</option>
                     <option value="cloudflare">Cloudflare (1.1.1.1)</option>
                     <option value="quad9">Quad9 Security (9.9.9.9)</option>
-                    <option value="adguard">AdGuard DNS (94.140.14.14)</option>
                     <option value="server">Server Push DNS</option>
                   </select>
                 </div>

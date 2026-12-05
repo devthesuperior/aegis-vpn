@@ -13,6 +13,7 @@ const {
   enableIpv6LeakBlock,
   disableIpv6LeakBlock,
 } = require('./securityManager');
+const { enableHostsAdBlock, disableHostsAdBlock } = require('./adBlocker');
 
 function getFreeLocalPort() {
   return new Promise((resolve, reject) => {
@@ -46,12 +47,15 @@ class VpnEngine extends EventEmitter {
     this.preserveSecuritySwitch = false;
     this.killSwitchArmed = false;
     this.ipv6BlockArmed = false;
+    this.adBlockArmed = false;
     this.settings = {
-      dnsMode: 'cloudflare_sec',
+      dnsMode: 'adguard',
       blockOutsideDns: true,
       blockIpv6: true,
       killSwitch: false,
       autoReconnect: true,
+      adBlock: true,
+      adBlockAlwaysOn: false,
     };
   }
 
@@ -247,9 +251,15 @@ class VpnEngine extends EventEmitter {
       useAuthFile = authPassPath;
     }
 
+    const adDnsModes = new Set(['adguard', 'controld_ads', 'mullvad_ads']);
+    const effectiveDnsMode =
+      this.settings.adBlock && !adDnsModes.has(this.settings.dnsMode)
+        ? 'adguard'
+        : this.settings.dnsMode;
+
     const rawOvpn = resolveRawOvpnForServer(server);
     const { config, meta } = sanitizeOvpnConfig(rawOvpn, {
-      dnsMode: this.settings.dnsMode,
+      dnsMode: effectiveDnsMode,
       blockOutsideDns: this.settings.blockOutsideDns,
       blockIpv6: this.settings.blockIpv6,
       windowsDriver: winAdapter.driver,
@@ -264,11 +274,21 @@ class VpnEngine extends EventEmitter {
       'security',
       `Sanitized .ovpn profile for ${meta.remoteIp}:${meta.remotePort}/${meta.proto.toUpperCase()} ` +
         `(script-security=0, stripped ${meta.strippedCount} untrusted directives, ` +
-        `DNS=${this.settings.dnsMode}, block-outside-dns=${this.settings.blockOutsideDns}, block-ipv6=${this.settings.blockIpv6})`
+        `DNS=${effectiveDnsMode}, block-outside-dns=${this.settings.blockOutsideDns}, block-ipv6=${this.settings.blockIpv6})`
     );
 
     fs.writeFileSync(ovpnPath, config, { encoding: 'utf-8', mode: 0o600 });
     fs.writeFileSync(mgmtPassPath, `${mgmtPassword}\n`, { encoding: 'utf-8', mode: 0o600 });
+
+    if (this.settings.adBlock && !this.adBlockArmed) {
+      try {
+        const resAd = await enableHostsAdBlock(userData);
+        this.adBlockArmed = Boolean(resAd.active);
+        this.emitLog('security', `Web & YouTube Ad Blocker active (${resAd.domainCount} domains + ${effectiveDnsMode} DNS).`);
+      } catch (err) {
+        this.emitLog('warn', `Ad Blocker warning: ${err.message}`);
+      }
+    }
 
     if (this.settings.blockIpv6 && !this.ipv6BlockArmed) {
       try {
@@ -383,6 +403,11 @@ class VpnEngine extends EventEmitter {
           await disableIpv6LeakBlock(this.getUserDataDir(), true).catch(() => {});
           this.ipv6BlockArmed = false;
           this.emitLog('security', 'IPv6 leak firewall block released.');
+        }
+        if (this.adBlockArmed && !this.settings.adBlockAlwaysOn) {
+          await disableHostsAdBlock(true).catch(() => {});
+          this.adBlockArmed = false;
+          this.emitLog('security', 'Hosts Ad Blocker released.');
         }
       } else if (!wasIntentional && this.killSwitchArmed) {
         this.emitLog('security', 'Tunnel dropped unexpectedly — Kill Switch REMAINS ARMED to block leaks!');
@@ -595,6 +620,10 @@ class VpnEngine extends EventEmitter {
         if (this.ipv6BlockArmed) {
           await disableIpv6LeakBlock(this.getUserDataDir(), true).catch(() => {});
           this.ipv6BlockArmed = false;
+        }
+        if (this.adBlockArmed && !this.settings.adBlockAlwaysOn) {
+          await disableHostsAdBlock(true).catch(() => {});
+          this.adBlockArmed = false;
         }
       }
       this.state = 'DISCONNECTED';

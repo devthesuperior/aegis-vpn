@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('aegis', {
   emergencyResetKillSwitch: () => ipcRenderer.invoke('security:resetKillSwitch'),
   runDiagnostics: () => ipcRenderer.invoke('security:diagnostics'),
   previewSanitizedConfig: (server) => ipcRenderer.invoke('security:previewOvpn', server),
+  getAdBlockStatus: () => ipcRenderer.invoke('adblock:status'),
+  refreshAdBlockList: () => ipcRenderer.invoke('adblock:refresh'),
 
   // Servers & Custom Profiles
   fetchServers: (opts) => ipcRenderer.invoke('servers:fetch', opts),
