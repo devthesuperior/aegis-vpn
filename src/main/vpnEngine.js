@@ -5,7 +5,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { sanitizeOvpnConfig } = require('./ovpnSanitizer');
-const { resolveRawOvpnForServer } = require('./serverService');
+const { resolveRawOvpnForServer, probeServer } = require('./serverService');
 const {
   checkAdminPrivileges,
   enableKillSwitch,
@@ -257,7 +257,17 @@ class VpnEngine extends EventEmitter {
         ? 'adguard'
         : this.settings.dnsMode;
 
-    const rawOvpn = resolveRawOvpnForServer(server);
+    let activePort = server.detectedPort || server.port;
+    let activeProto = server.detectedProto || server.proto;
+    if (!server.hasVerifiedConfig && !server.detectedPort && !server.isCustom) {
+      const probeRes = await probeServer(server, 1500).catch(() => null);
+      if (probeRes?.reachable && probeRes.detectedPort) {
+        activePort = probeRes.detectedPort;
+        activeProto = probeRes.detectedProto || activeProto;
+      }
+    }
+
+    const rawOvpn = resolveRawOvpnForServer(server, { detectedPort: activePort, detectedProto: activeProto });
     const { config, meta } = sanitizeOvpnConfig(rawOvpn, {
       dnsMode: effectiveDnsMode,
       blockOutsideDns: this.settings.blockOutsideDns,
@@ -265,8 +275,8 @@ class VpnEngine extends EventEmitter {
       windowsDriver: winAdapter.driver,
       authUserPassFile: useAuthFile,
       platform: process.platform,
-      overridePort: server.detectedPort || server.port,
-      overrideProto: server.detectedProto || server.proto,
+      overridePort: activePort,
+      overrideProto: activeProto,
     });
     this.activeMeta = meta;
 

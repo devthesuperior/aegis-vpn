@@ -44,6 +44,30 @@ async function fetchProxyFreeOnlyPage(page = 1) {
   return data;
 }
 
+async function fetchProxyFreeOnlyCountry(countrySlug) {
+  const where = encodeURIComponent(JSON.stringify({ country: countrySlug }));
+  const url = `https://proxyfreeonly.com/api/data/vpn-list?page=1&where=${where}`;
+  const res = await fetch(url, {
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AegisVPN/1.9',
+      Accept: 'application/json',
+    },
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!res.ok) throw new Error(`ProxyFreeOnly /data (${countrySlug}) HTTP ${res.status}`);
+  const payload = await res.json();
+  const items = Array.isArray(payload?.items) ? payload.items : [];
+  return items.map((x) => ({
+    vpn_servers: String(x.host || '').replace(/\.opengw\.net$/i, '') || `vpn-${x.ip}`,
+    __0: x.ip,
+    __1: 600000,
+    __2: parseInt(String(x.latency || '').replace(/\D+/g, ''), 10) || null,
+    __3: 50000000,
+    __4: x.country?.countryCode || 'XX',
+    __5: Number(x.upTime) || 0,
+  }));
+}
+
 async function fetchProxyFreeOnlyFallback() {
   const res = await fetch(PROXYFREEONLY_DATA_URL, {
     headers: {
@@ -235,9 +259,17 @@ function loadServerCache(userDataDir) {
  */
 async function fetchAllServers({ includeVpnGateExtras = true, pages = 2, userDataDir = null } = {}) {
   const errors = [];
-  let pfoResults = await Promise.allSettled(
-    Array.from({ length: pages }, (_, idx) => fetchProxyFreeOnlyPage(idx + 1))
-  );
+  const countrySlugs = ['india', 'albania', 'united-kingdom', 'germany'];
+  const [pageSettled, countrySettled, vgMap] = await Promise.all([
+    Promise.allSettled(Array.from({ length: pages }, (_, idx) => fetchProxyFreeOnlyPage(idx + 1))),
+    Promise.allSettled(countrySlugs.map((slug) => fetchProxyFreeOnlyCountry(slug))),
+    fetchVpnGateMap().catch((err) => {
+      errors.push(`VPNGate feed unavailable: ${err.message}`);
+      return new Map();
+    }),
+  ]);
+
+  let pfoResults = [...pageSettled, ...countrySettled];
 
   // If primary ProxyFreeOnly endpoint failed completely, try secondary /api/data/vpn-list endpoint
   if (pfoResults.every((r) => r.status !== 'fulfilled')) {
@@ -250,11 +282,6 @@ async function fetchAllServers({ includeVpnGateExtras = true, pages = 2, userDat
       errors.push(`ProxyFreeOnly fallback failed: ${err.message}`);
     }
   }
-
-  const vgMap = await fetchVpnGateMap().catch((err) => {
-    errors.push(`VPNGate feed unavailable: ${err.message}`);
-    return new Map();
-  });
 
   const byIp = new Map();
 
@@ -398,7 +425,7 @@ async function probeServer(server, timeoutMs = 1500) {
   const portsToTry =
     server.hasVerifiedConfig && server.proto === 'tcp'
       ? [server.port]
-      : Array.from(new Set([server.port || 443, 443, 995, 992, 1194, 1195]));
+      : Array.from(new Set([995, 1195, server.port || 443, 443, 992, 1194]));
 
   const results = await Promise.all(portsToTry.map((p) => tcpConnectProbe(server.ip, p, timeoutMs)));
   const hit = results.find((r) => r.ok);

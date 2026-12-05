@@ -9,6 +9,7 @@ const BLOCK_END = '# <<< AEGISVPN ADBLOCK END';
 const FILTER_FEEDS = [
   'https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext',
   'https://adaway.org/hosts.txt',
+  'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts',
 ];
 
 const SAFE_ALLOWLIST = new Set([
@@ -248,7 +249,7 @@ async function refreshBlocklist(userDataDir) {
       fetchedFeeds++;
       for (const d of parseHostsText(r.value)) {
         domainSet.add(d);
-        if (domainSet.size >= 12000) break;
+        if (domainSet.size >= 20000) break;
       }
     }
   }
