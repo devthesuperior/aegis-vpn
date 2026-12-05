@@ -539,11 +539,13 @@ input:checked + .switch::after {
 .hero-actions {
   width: 100%;
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 7px;
   margin-top: 12px;
 }
 .hero-actions .btn {
-  flex: 1;
+  flex: 1 1 auto;
+  padding: 8px 10px;
 }
 
 /* Telemetry */

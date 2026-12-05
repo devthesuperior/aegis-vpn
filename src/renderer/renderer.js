@@ -1,3 +1,5 @@
+const YT_ADFREE_COUNTRIES = new Set(['AL', 'MD', 'RU', 'MM', 'BY']);
+
 const state = {
   isAdmin: false,
   settings: {
@@ -371,6 +373,7 @@ function getFilteredServers() {
     if (source === 'PFO' && !s.source.startsWith('ProxyFreeOnly')) return false;
     if (source === 'REACHABLE' && s.reachable !== true) return false;
     if (source === 'VERIFIED' && !s.hasVerifiedConfig) return false;
+    if (source === 'YT_ADFREE' && !YT_ADFREE_COUNTRIES.has(s.countryCode)) return false;
     if (source === 'CUSTOM' && !s.isCustom) return false;
     if (source === 'FAV' && !favs.has(s.ip)) return false;
     if (q) {
@@ -442,7 +445,10 @@ function renderServersTable() {
           </div>
         </div>
       </td>
-      <td><span class="tag ${srcClass}">${escapeHtml(s.source)}</span></td>
+      <td>
+        <span class="tag ${srcClass}">${escapeHtml(s.source)}</span>
+        ${YT_ADFREE_COUNTRIES.has(s.countryCode) ? '<span class="tag verified" style="margin-left:4px">YT Ad-Free</span>' : ''}
+      </td>
       <td class="node-sub">${escapeHtml((s.detectedProto || s.proto || 'tcp').toUpperCase())} : ${escapeHtml(s.detectedPort || s.port || 443)}</td>
       <td><span class="lat-pill ${latClass}">${escapeHtml(latText)}</span></td>
       <td>${escapeHtml(formatBandwidth(s.speedBps))}</td>
@@ -704,6 +710,42 @@ function bindEvents() {
       handleDisconnect();
     } else {
       handleConnect(null);
+    }
+  });
+  $('btnConnectYtAdFree').addEventListener('click', async () => {
+    if (!state.isAdmin) {
+      $('adminModal').classList.remove('hidden');
+      return;
+    }
+    if (state.vpnStatus.state === 'CONNECTED' || state.vpnStatus.state === 'CONNECTING') {
+      await handleDisconnect();
+    }
+    const ytPool = state.servers.filter((s) => YT_ADFREE_COUNTRIES.has(s.countryCode));
+    if (ytPool.length === 0) {
+      showToast('No YouTube ad-free region relays currently in feed. Try refreshing servers.', true);
+      return;
+    }
+    showToast('Scanning YouTube ad-free region nodes (AL/MD/RU/MM/BY)...');
+    const results = await window.aegis.probeServers(ytPool.slice(0, 20));
+    const byIp = new Map(results.map((r) => [r.ip, r]));
+    ytPool.forEach((s) => {
+      const r = byIp.get(s.ip);
+      if (r) Object.assign(s, r);
+    });
+    const online = ytPool.filter((s) => s.reachable);
+    if (online.length === 0) {
+      showToast('No YouTube ad-free region relays responded right now.', true);
+      return;
+    }
+    online.sort((a, b) => (a.liveLatencyMs ?? 999) - (b.liveLatencyMs ?? 999));
+    const group = online.slice(0, 3);
+    state.selectedServer = group[0];
+    state.userPinnedServer = false;
+    renderVpnStatus(state.vpnStatus);
+    try {
+      await window.aegis.connectWithFailover(group, state.settings);
+    } catch (err) {
+      showToast(`YT Ad-Free connect error: ${err.message}`, true);
     }
   });
 
